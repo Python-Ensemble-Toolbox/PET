@@ -71,6 +71,20 @@ for it during the forward run, when the trajectory is available. Both paths
 use `DataLayout` for the weights and check each returned block against its
 named state variable. The existing full-Jacobian forecast format is unchanged.
 
+`LowRankCG` (`lowrankcg`) is `LowRankGN` with the step from inexact Newton-CG,
+after hIPPYlib's `ReducedSpaceNewtonCG`. It subclasses it and overrides only
+`update_step`: the objective, the prior blocks, the bookkeeping of a trial and
+the final Laplace samples are inherited. An iteration takes the gradient (one
+`run_vjp` sum), then solves the Gauss–Newton system by conjugate gradients
+preconditioned with the prior covariance. A Hessian action is `run_jvp` on the
+direction, the result weighted by the inverse data variance and handed to
+`run_vjp`, plus the prior precision; no row of the Jacobian is held. The CG
+tolerance follows the gradient (Eisenstat–Walker), and the step is halved
+until the Armijo condition holds. States held at a limit by the gradient are
+left out of the solve. Because a CG solve asks for many products at one state,
+the MiniRes wrapper keeps the simulation and the linearization of the last
+state it was asked about, which `run_vjp` and `run_jvp` share.
+
 ## Analyses
 
 An analysis (`pipt.update_schemes.analysis`) is a class with
