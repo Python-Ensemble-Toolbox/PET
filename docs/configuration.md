@@ -82,7 +82,7 @@ rejected step is halved, up to `max_inner_iter` times, until the objective has f
 
 A state at one of its `limits` that the gradient pushes against is held there for the iteration; the CG
 solve and the gradient's norm are those of the other states. The MiniRes wrapper implements
-`run_jvp` with MiniRes's tangent linear model, `minires.tlm.tlm`, which needs a MiniRes later than 0.3.2,
+`run_jvp` with MiniRes's tangent linear model, `minires.tlm.tlm`,
 under the same restrictions as `run_vjp`.
 
 ### Laplace: prior factor and posterior samples (`[dataassim.laplace]`, optional)

@@ -307,13 +307,6 @@ class TestAdjoints:
             sim.run_vjp({"permx": a_field()}, weights)
 
 
-def needs_tangent():
-    from minires import tlm
-
-    return pytest.mark.skipif(not hasattr(tlm, "tlm"), reason="needs MiniRes's tangent linear model, minires.tlm.tlm")
-
-
-@needs_tangent()
 class TestTangents:
     """`run_jvp` gives the data's change along a direction of the state: the transpose of `run_vjp`."""
 
@@ -394,17 +387,3 @@ class TestTangents:
         sim = MiniRes(config(datatype=["FWIR"]))
         with pytest.raises(NotImplementedError, match="not among the differentiated"):
             sim.run_jvp({"permx": a_field()}, {"permx": np.ones((1, NX * NY))})
-
-
-def test_a_minires_without_the_tangent_model_gives_the_same_weighted_sums_and_refuses_run_jvp(monkeypatch):
-    from minires import tlm
-
-    state = {"permx": a_field()}
-    weights = pd.DataFrame({"WWCT:PRD1": [np.ones(1)] * 3}, index=[2, 4, 6], dtype=object)
-    expected = MiniRes(config(datatype=["WWCT:PRD1"])).run_vjp(state, weights)["permx"]
-
-    monkeypatch.delattr(tlm, "tlm", raising=False)
-    sim = MiniRes(config(datatype=["WWCT:PRD1"]))
-    np.testing.assert_array_equal(sim.run_vjp(state, weights)["permx"], expected)
-    with pytest.raises(NotImplementedError, match="tangent linear model"):
-        sim.run_jvp(state, {"permx": np.ones((1, NX * NY))})

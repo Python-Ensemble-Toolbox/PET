@@ -475,9 +475,6 @@ class MiniRes:
         """
         from minires import tlm
 
-        if not hasattr(tlm, "tlm"):
-            raise NotImplementedError("run_jvp needs MiniRes's tangent linear model, minires.tlm.tlm, "
-                                      "which the installed MiniRes does not have.")
         lin = self._linearization(state)
         model, SS, PP = lin["run"]
         cells, from_K, drawdown = self._completions(model, PP)
@@ -544,10 +541,7 @@ class MiniRes:
                 np.array_equal(kept["state"][name], state[name]) for name in state):
             self._scalars(state)  # refused before anything is simulated
             model, SS, PP = self._simulate(state)
-            # A MiniRes without the tangent linear model has no tapes to share either: its sweeps linearize anew
-            tapes = None
-            if hasattr(tlm, "tlm"):
-                tapes = [tlm.linearize(model, self.dt, SS[k], PP[k], k) for k in range(len(SS) - 1)]
+            tapes = [tlm.linearize(model, self.dt, SS[k], PP[k], k) for k in range(len(SS) - 1)]
             kept = {"state": {name: np.array(value, dtype=float) for name, value in state.items()},
                     "run": (model, SS, PP), "tapes": tapes, "slopes": {}}
             self._linearized = kept
@@ -661,7 +655,7 @@ class MiniRes:
         """The backward sweep from the seeds, as a gradient with respect to the state vector."""
         from minires import tlm
 
-        grad = tlm.adjoint(model, self.dt, SS, PP, dS, dP, **({} if tapes is None else {"tapes": tapes}))
+        grad = tlm.adjoint(model, self.dt, SS, PP, dS, dP, tapes=tapes)
         dlogK = grad.logK.sum(0).ravel()  # isotropic: the state feeds both components
 
         # MiniRes holds the well indices fixed, but those derived from K (Peaceman's, of the wells
