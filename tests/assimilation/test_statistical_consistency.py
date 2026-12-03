@@ -80,6 +80,8 @@ DEVIATIONS = {
     "presumably its regularised estimators",
     ("lowrankgn", "laplace"): "Exact for the prior it fits to the ensemble (test_lowrank_gn), but that fit, "
     "graphite-maps' as for EnIF, is regularised: 0.5 sd off the mean in 10D at 100 members",
+    ("lowrankcg", "laplace"): "Exact for the prior it shares with lowrankgn (test_lowrank_cg), whose fit to the "
+    "ensemble is regularised: 0.5 sd off the mean in 10D at 100 members, as for that scheme",
 }
 
 #: Deviations about the size of the tolerance: non-strict, so a change in the noise does not fail them.
@@ -106,6 +108,11 @@ class Linear:
     def run_vjp(self, state, weights):
         """The weighted adjoint, `W^T G`, that `lowrankgn` asks for."""
         return {"x": np.stack(list(weights["value"])).T @ self.G}
+
+    def run_jvp(self, state, directions):
+        """Its transpose, `G V^T`, that `lowrankcg` asks for as well."""
+        changes = self.G @ directions["x"].T
+        return pd.DataFrame({"value": list(changes)}, index=pd.Index(range(len(changes)), name="index"))
 
 
 def problem(nx):
