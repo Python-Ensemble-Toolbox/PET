@@ -545,7 +545,9 @@ class MiniRes:
             self._scalars(state)  # refused before anything is simulated
             model, SS, PP = self._simulate(state)
             # A MiniRes without the tangent linear model has no tapes to share either: its sweeps linearize anew
-            tapes = tlm.linearize_trajectory(model, self.dt, SS, PP) if hasattr(tlm, "tlm") else None
+            tapes = None
+            if hasattr(tlm, "tlm"):
+                tapes = [tlm.linearize(model, self.dt, SS[k], PP[k], k) for k in range(len(SS) - 1)]
             kept = {"state": {name: np.array(value, dtype=float) for name, value in state.items()},
                     "run": (model, SS, PP), "tapes": tapes, "slopes": {}}
             self._linearized = kept
