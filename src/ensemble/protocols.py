@@ -57,6 +57,14 @@ class ForwardSimulator(Protocol):
         the ``k`` sums, or ``None``. Returns ``{variable: (k, n)}``, the
         gradients of the sums with respect to each state variable.
 
+    ``lowrankcg`` requires its transpose as well:
+
+    ``run_jvp(state, directions)``
+        The data's first-order change along ``k`` directions of ``state``, at
+        one forward (tangent) sweep each. ``directions`` is
+        ``{variable: (k, n)}``. Returns a frame of the report points by data
+        types, each cell the ``(k,)`` changes of that datum.
+
     The ensemble also *assigns* ``redund_sim`` (a backup simulator, or
     ``None``) onto the simulator when it is constructed. The analytical models
     in :mod:`simulator` are the smallest complete examples.

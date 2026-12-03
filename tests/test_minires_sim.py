@@ -305,3 +305,106 @@ class TestAdjoints:
         weights = pd.DataFrame({"FWIR": [np.ones(1)]}, index=[2], dtype=object)
         with pytest.raises(NotImplementedError, match="not among the differentiated"):
             sim.run_vjp({"permx": a_field()}, weights)
+
+
+def needs_tangent():
+    from minires import tlm
+
+    return pytest.mark.skipif(not hasattr(tlm, "tlm"), reason="needs MiniRes's tangent linear model, minires.tlm.tlm")
+
+
+@needs_tangent()
+class TestTangents:
+    """`run_jvp` gives the data's change along a direction of the state: the transpose of `run_vjp`."""
+
+    @pytest.mark.parametrize("make, options", [
+        (config, {"datatype": ["WWCT:PRD1", "WWPR:PRD1", "WOPR:PRD1"]}),
+        (config, {"datatype": ["WWCT:PRD1"], "log_perm": False, "field_order": "F"}),
+        # A producer on BHP control and the pressure of an injector on rate: well indices that follow the state
+        (bhp_config, {}),
+    ])
+    def test_it_agrees_with_a_central_difference(self, make, options):
+        cfg = make(reportpoint=[4, 6], **options)
+        cfg["model"]["cached_precond"] = False  # spare the difference the iteration's noise
+        sim = MiniRes(cfg)
+        rng = np.random.default_rng(0)
+        x, v, eps = a_field(), rng.standard_normal((2, NX * NY)), 1e-6
+        if not sim.log_perm:
+            x = np.exp(x)
+
+        changes = sim.run_jvp({"permx": x}, {"permx": v})
+        assert changes.index.name == sim.report_type and list(changes.index) == sim.report
+        for j in range(2):
+            plus = sim.run_fwd_sim({"permx": x + eps * v[j]}, 0)
+            minus = sim.run_fwd_sim({"permx": x - eps * v[j]}, 0)
+            for i, step in enumerate(sim.report):
+                for datatype in sim.datatype:
+                    difference = (plus[i][datatype][0] - minus[i][datatype][0]) / (2 * eps)
+                    assert changes.at[step, datatype][j] == pytest.approx(difference, rel=1e-4)
+
+    def test_it_is_the_transpose_of_the_weighted_sum(self):
+        sim = MiniRes(bhp_config(reportpoint=[4, 6]))
+        rng = np.random.default_rng(0)
+        state = {"permx": a_field(), "sor": np.array([0.2])}
+        directions = {"permx": rng.standard_normal((2, NX * NY)), "sor": rng.standard_normal((2, 1))}
+        weights = pd.DataFrame(
+            [[rng.standard_normal(2) for _ in sim.datatype] for _ in sim.report],
+            index=sim.report, columns=sim.datatype, dtype=object,
+        )
+
+        changes = sim.run_jvp(state, directions)
+        products = sim.run_vjp(state, weights)
+
+        through_the_data = sum(weights.at[step, d] * changes.at[step, d] for step in sim.report for d in sim.datatype)
+        through_the_state = sum((products[name] * directions[name]).sum(axis=1) for name in state)
+        np.testing.assert_allclose(through_the_data, through_the_state, rtol=1e-10)
+
+    def test_products_at_one_state_share_its_simulation(self):
+        sim = MiniRes(config(datatype=["WWCT:PRD1"]))
+        state = {"permx": a_field()}
+        weights = pd.DataFrame({"WWCT:PRD1": [np.ones(1)] * 3}, index=sim.report, dtype=object)
+        direction = {"permx": np.ones((1, NX * NY))}
+
+        with patch.object(sim, "_simulate", wraps=sim._simulate) as forward:
+            first = sim.run_vjp(state, weights)
+            sim.run_jvp(state, direction)
+            again = sim.run_vjp({"permx": state["permx"].copy()}, weights)
+            assert forward.call_count == 1
+            sim.run_jvp({"permx": state["permx"] + 1.0}, direction)
+            assert forward.call_count == 2
+        np.testing.assert_array_equal(again["permx"], first["permx"])
+
+    def test_it_still_pickles_once_it_has_linearized(self):
+        sim = MiniRes(config(datatype=["WWCT:PRD1"]))
+        state, direction = {"permx": a_field()}, {"permx": np.ones((1, NX * NY))}
+        changes = sim.run_jvp(state, direction)
+        clone = pickle.loads(pickle.dumps(sim))
+        np.testing.assert_array_equal(np.stack(clone.run_jvp(state, direction)["WWCT:PRD1"]),
+                                      np.stack(changes["WWCT:PRD1"]))
+
+    def test_a_fidelity_level_drops_the_linearization_of_another(self):
+        cfg = config(datatype=["WWCT:PRD1"], levels=[{}, {"dt": 0.025, "reportpoint": [4, 8, 12]}])
+        sim = MiniRes(cfg)
+        state, direction = {"permx": a_field()}, {"permx": np.ones((1, NX * NY))}
+        coarse = sim.run_jvp(state, direction)
+        sim.setup_fwd_run(level=1)
+        assert list(sim.run_jvp(state, direction).index) == [4, 8, 12] != list(coarse.index)
+
+    def test_a_datum_it_cannot_differentiate_is_refused(self):
+        sim = MiniRes(config(datatype=["FWIR"]))
+        with pytest.raises(NotImplementedError, match="not among the differentiated"):
+            sim.run_jvp({"permx": a_field()}, {"permx": np.ones((1, NX * NY))})
+
+
+def test_a_minires_without_the_tangent_model_gives_the_same_weighted_sums_and_refuses_run_jvp(monkeypatch):
+    from minires import tlm
+
+    state = {"permx": a_field()}
+    weights = pd.DataFrame({"WWCT:PRD1": [np.ones(1)] * 3}, index=[2, 4, 6], dtype=object)
+    expected = MiniRes(config(datatype=["WWCT:PRD1"])).run_vjp(state, weights)["permx"]
+
+    monkeypatch.delattr(tlm, "tlm", raising=False)
+    sim = MiniRes(config(datatype=["WWCT:PRD1"]))
+    np.testing.assert_array_equal(sim.run_vjp(state, weights)["permx"], expected)
+    with pytest.raises(NotImplementedError, match="tangent linear model"):
+        sim.run_jvp(state, {"permx": np.ones((1, NX * NY))})
