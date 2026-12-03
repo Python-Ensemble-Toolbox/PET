@@ -984,7 +984,7 @@ wheels = [
 
 [[package]]
 name = "minires"
-version = "0.3.2"
+version = "0.3.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
@@ -992,9 +992,9 @@ dependencies = [
     { name = "struct-tools" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/21/84/e05069b4077a7ccfe433b7ccd5bc9264fbc8fc436739b10b66e875b50e2a/minires-0.3.2.tar.gz", hash = "sha256:37936c5bd85be2225dec4e80765b955939529680ce9965d100bb30fac77f07de", size = 63652, upload-time = "2026-09-15T13:09:39.926Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/9d/072997f4c7ac736a5ef315bdd60e1c94d9d7c0e985eae0f7da7fa7d7635a/minires-0.3.3.tar.gz", hash = "sha256:2f3af3690ca12cb89b54a6f78a089d1a311ca3a4baff5c3cc907f5b80a788fb6", size = 66357, upload-time = "2026-12-03T10:18:12.484Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/39/1d407df21e73c3e81deeffa9b028931cf78d9bb25ac434b5a8397f54ff4b/minires-0.3.2-py3-none-any.whl", hash = "sha256:b9da275ce8b5a51e7f578832c737db99d56de80c0c52d4cd80bac34f8b4cf540", size = 67634, upload-time = "2026-09-15T13:09:38.787Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/e7/7040c66fd47d996de8520bc53e99554896f1f5a4de7c7bc38c5e955c1668/minires-0.3.3-py3-none-any.whl", hash = "sha256:7642f9dbde9669cdb8be58450a2b22e361f9e7df5306f82d309c236242175423", size = 69278, upload-time = "2026-12-03T10:18:11.238Z" },
 ]
 
 [[package]]
@@ -1490,7 +1490,7 @@ requires-dist = [
     { name = "graphite-maps", specifier = ">=0.0.11,<0.1" },
     { name = "h5py" },
     { name = "matplotlib" },
-    { name = "minires", marker = "extra == 'minires'", specifier = ">=0.3.2" },
+    { name = "minires", marker = "extra == 'minires'", specifier = ">=0.3.3" },
     { name = "mkdocs-gen-files", marker = "extra == 'doc'" },
     { name = "mkdocs-glightbox", marker = "extra == 'doc'" },
     { name = "mkdocs-jupyter", marker = "extra == 'doc'" },

@@ -52,7 +52,7 @@ pet = "pet_cli.__main__:main"
 minires = [
     # Pure-Python two-phase TPFA simulator, ref src/simulator/minires.py.
     # Optional: keeps the toy simulator out of the core dependency set.
-    "minires>=0.3.2",
+    "minires>=0.3.3",
 ]
 dev = [
     "pytest",
