@@ -48,19 +48,23 @@ QUICK = {"case": ["coarse"], "truths": 5}
 
 
 class CountingMiniRes(MiniRes):
-    """MiniRes, counting the simulations the method asks for."""
+    """MiniRes, counting the simulations the method asks for: a member's, the one a state is
+    linearized about, and the two of a scalar's sensitivity. A sweep costs about one more."""
 
     runs = 0
 
-    def run_fwd_sim(self, state, member_index=0, **kwargs):
+    def _simulate(self, state):
         self.runs += 1
-        return super().run_fwd_sim(state, member_index, **kwargs)
+        return super()._simulate(state)
 
     def run_vjp(self, state, weights):
         products = super().run_vjp(state, weights)
-        # A backward sweep costs about a simulation; a scalar's sensitivity, two of them
-        self.runs += 1 + len(products[self.state_variable]) + 2 * (len(products) - 1)
+        self.runs += len(products[self.state_variable])  # backward sweeps
         return products
+
+    def run_jvp(self, state, directions):
+        self.runs += len(np.atleast_2d(directions[self.state_variable]))  # forward sweeps
+        return super().run_jvp(state, directions)
 
 
 def experiment(case_name: str, method: dict, i: int, ne: int) -> dict:
