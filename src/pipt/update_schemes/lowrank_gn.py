@@ -263,35 +263,48 @@ class LowRankGN(AssimilationScheme):
                     self.conv_msg = "Stationary at the feasible centre"
                     break
                 x = self._bounded(self.centre - grad / (1 + self.lam))
-            forecast = self._simulate(x) if np.isfinite(x).all() else None
-            trial_misfit = np.inf if forecast is None else self._misfit(forecast.matrix[:, 0])
-            trial_objective = np.inf
-            if np.isfinite(trial_misfit):
-                valid_trial = True
-                trial_objective = prior_cost(self.prior_blocks, x - self.mu) + 0.5 * trial_misfit
+            forecast, trial_misfit, trial_objective = self._try(x)
+            valid_trial = valid_trial or np.isfinite(trial_misfit)
 
             if trial_objective < objective:
-                self.centre = x
-                self.centre_pred = forecast.matrix[:, 0]
-                # The basis follows the centre: its prediction takes the place of a random one
-                self.basis_pred[:, self.ensemble.rng.choice(self.basis_pred.shape[1])] = self.centre_pred
-                self.ensemble.pred_data = forecast
-                self._linearization = None
                 self.lam = max(self.lam / self.lam_factor, self.lam_min)
-                if misfit > 0 and abs(1 - trial_misfit / misfit) < self.data_misfit_tol:
-                    self._converged = True
-                    self.conv_msg = f"Data misfit change satisfies |1 - d/d_prev| < {self.data_misfit_tol}"
-                return StepReport(accepted=True, state=x[:, None], misfit=self.score(forecast))
+                return self._commit(x, forecast, trial_misfit, misfit)
             self.lam = max(self.lam * self.lam_factor, self.lam_min)
         else:
-            self.why_stop["inner_stop"] = True
-            self.conv_msg = (f"No step lowered the objective in {self.max_inner_iter} attempts" if valid_trial
-                             else f"All {self.max_inner_iter} trial forecasts failed or were nonfinite")
-            self.why_stop["all_trials_failed"] = not valid_trial
-            if not valid_trial:
-                self.ensemble.member_outputs = [[centre_output]]
-                self.ensemble.pred_data = self.ensemble._predicted_data()
+            self._give_up(valid_trial, centre_output)
         return StepReport(accepted=False, state=self.enX, misfit=self.ensemble_misfit)
+
+    def _try(self, x):
+        """Forecast the trial ``x``: its forecast, data misfit and objective, the last two infinite if it failed."""
+        forecast = self._simulate(x) if np.isfinite(x).all() else None
+        trial_misfit = np.inf if forecast is None else self._misfit(forecast.matrix[:, 0])
+        trial_objective = np.inf
+        if np.isfinite(trial_misfit):
+            trial_objective = prior_cost(self.prior_blocks, x - self.mu) + 0.5 * trial_misfit
+        return forecast, trial_misfit, trial_objective
+
+    def _commit(self, x, forecast, trial_misfit, misfit) -> StepReport:
+        """Move the centre to the accepted trial ``x``, whose data misfit follows ``misfit``."""
+        self.centre = x
+        self.centre_pred = forecast.matrix[:, 0]
+        # The basis follows the centre: its prediction takes the place of a random one
+        self.basis_pred[:, self.ensemble.rng.choice(self.basis_pred.shape[1])] = self.centre_pred
+        self.ensemble.pred_data = forecast
+        self._linearization = None
+        if misfit > 0 and abs(1 - trial_misfit / misfit) < self.data_misfit_tol:
+            self._converged = True
+            self.conv_msg = f"Data misfit change satisfies |1 - d/d_prev| < {self.data_misfit_tol}"
+        return StepReport(accepted=True, state=x[:, None], misfit=self.score(forecast))
+
+    def _give_up(self, valid_trial, centre_output) -> None:
+        """Record that no attempt of the iteration was kept, and put back the centre's forecast if none ran."""
+        self.why_stop["inner_stop"] = True
+        self.conv_msg = (f"No step lowered the objective in {self.max_inner_iter} attempts" if valid_trial
+                         else f"All {self.max_inner_iter} trial forecasts failed or were nonfinite")
+        self.why_stop["all_trials_failed"] = not valid_trial
+        if not valid_trial:
+            self.ensemble.member_outputs = [[centre_output]]
+            self.ensemble.pred_data = self.ensemble._predicted_data()
 
     def check_convergence(self) -> bool:
         return self._converged
