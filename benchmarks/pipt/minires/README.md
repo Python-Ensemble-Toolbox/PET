@@ -49,10 +49,14 @@ between methods are often within the noise.
 The official run writes `results/` and `RESULTS.md`. It is redone from time to time, not with
 every change, so `RESULTS.md` may lag behind the methods and scores defined here.
 
-The coarse and fine tables combine two runs. The ten original methods and the
+The coarse and fine tables combine three runs. The ten original methods and the
 prior row are from `4fca540` (2026-10-28), as recorded in the case metadata.
-Only the two Gauss–Newton/Laplace rows are from the 2026-11-25 run, recorded
+The two Gauss–Newton/Laplace rows are from the 2026-11-25 run, recorded
 as `16921b1-dirty`; their raw scores were first committed in `6eda6bd`.
+Only the Newton-CG row is from the 2026-12-03 run, recorded as `ccceaf6-dirty`,
+on a MiniRes with the tangent linear model (0.3.2 plus `tlm.tlm`). That run also
+repeated the two Gauss–Newton rows, whose code it had touched: the same number
+of simulations for every truth, and every score to a relative 1e-10.
 
 ## Adding a method or a score
 

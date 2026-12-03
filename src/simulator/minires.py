@@ -162,6 +162,10 @@ class MiniRes:
         self.levels = input_dict.get("levels", None)
         self._configure(input_dict)
 
+    def __getstate__(self) -> dict:
+        # The linearization holds a factorization per step, which does not pickle; it is rebuilt on demand.
+        return {**self.__dict__, "_linearized": None}
+
     # ------------------------------------------------------------------
     # Configuration
     # ------------------------------------------------------------------
@@ -169,6 +173,7 @@ class MiniRes:
         """Internalize one configuration -- the whole of it, or one fidelity level's."""
         for required in ("dt", "reportpoint", "datatype"):
             assert required in cfg, f"'{required}' is missing from the simulator config"
+        self._linearized = None  # of the last state linearized about, ref _linearization()
 
         self.dt = float(cfg["dt"])
         self.report = [int(r) for r in cfg["reportpoint"]]
@@ -430,20 +435,16 @@ class MiniRes:
         permeability the cost is one simulation and then one backward sweep per
         sum, whatever the number of data, since the seeds of the adjoint add
         up. A scalar of the fluid in the state costs two more simulations.
+        The simulation and its linearization are kept (:meth:`_linearization`),
+        so further calls at the same state cost their sweeps only.
         """
-        fluid_parameters = {f.name for f in dataclass_fields(self.model.fluid)}
-        scalars = sorted(set(state) - {self.state_variable})
-        if set(scalars) - fluid_parameters:
-            raise NotImplementedError(
-                f"The state also has {sorted(set(scalars) - fluid_parameters)}; the sensitivity is only "
-                "with respect to the permeability and the scalars of the fluid."
-            )
+        lin = self._linearization(state)
+        model, SS, PP = lin["run"]
         position = {label: i for i, label in enumerate(self.true_order[1])}
         parsed = dict(zip(self.datatype, self._parsed))
         cells = [(label, dtype, np.ravel(w)) for label, row in weights.iterrows() for dtype, w in row.items()
                  if w is not None]
 
-        model, SS, PP = self._simulate(state)
         seeds = self._seed_buffers(model, SS, PP)
         directions = []
         for j in range(len(cells[0][2])):
@@ -452,15 +453,109 @@ class MiniRes:
             for label, dtype, w in cells:
                 if w[j]:
                     self._add_seed(model, SS, PP, dtype, *parsed[dtype], self.report[position[label]], w[j], seeds)
-            directions.append(self._state_gradient(model, SS, PP, *seeds))
+            directions.append(self._state_gradient(model, SS, PP, *seeds, tapes=lin["tapes"]))
         products = {self.state_variable: np.asarray(directions)}
 
-        def sums(perturbed):
-            model, SS, _ = self._simulate(perturbed)
-            records = self.records(model, SS)
-            return sum(w * records[position[label]][dtype][0] for label, dtype, w in cells)
+        for name in self._scalars(state):
+            slope = self._scalar_slope(lin, state, name)
+            products[name] = sum(w * slope[position[label]][dtype][0] for label, dtype, w in cells)[:, None]
+        return products
 
-        for name in scalars:
+    def run_jvp(self, state: dict, directions: dict) -> pd.DataFrame:
+        """The data's first-order change along ``k`` directions of the state: the transpose of :meth:`run_vjp`.
+
+        ``directions`` is ``{variable: (k, n)}``, shaped as :meth:`run_vjp`
+        returns its products. The result is a frame indexed as the records are,
+        report points by data types, each cell the ``(k,)`` changes of that
+        datum. The cost is one forward sweep per direction (MiniRes's tangent
+        linear model, ``minires.tlm.tlm``), whatever the number of data, on the
+        simulation and linearization that :meth:`run_vjp` shares
+        (:meth:`_linearization`); a scalar of the fluid costs the same two
+        simulations, once.
+        """
+        from minires import tlm
+
+        if not hasattr(tlm, "tlm"):
+            raise NotImplementedError("run_jvp needs MiniRes's tangent linear model, minires.tlm.tlm, "
+                                      "which the installed MiniRes does not have.")
+        lin = self._linearization(state)
+        model, SS, PP = lin["run"]
+        cells, from_K, drawdown = self._completions(model, PP)
+        fields = np.atleast_2d(np.asarray(directions[self.state_variable], dtype=float))
+
+        # The mirror image of `_state_gradient`: the field feeds both components of log K, and
+        # the well indices derived from it, a change of which acts as one of the BHP control does
+        tangents = []
+        for values in fields:
+            dlogk = values.reshape(model.shape, order=self.field_order)
+            if not self.log_perm:
+                dlogk = dlogk / model.K[0]
+            dlogWI = np.where(from_K, dlogk.ravel()[cells], 0.0)
+            dbhp = np.where(np.isnan(drawdown), 0.0, drawdown) * dlogWI[:, None]
+            dSS, dPP = tlm.tlm(model, self.dt, SS, PP, np.zeros(model.Nxy), None, np.stack([dlogk, dlogk]), dbhp,
+                               tapes=lin["tapes"])
+            tangents.append((dSS, dPP, dlogWI))
+
+        slopes = {name: (self._scalar_slope(lin, state, name), np.ravel(directions[name]))
+                  for name in self._scalars(state)}
+        seeds = self._seed_buffers(model, SS, PP)
+        rows = []
+        for position, step in enumerate(self.report):
+            row = {}
+            for dtype, (quantity, well) in zip(self.datatype, self._parsed):
+                for buf in seeds:
+                    buf.fill(0)
+                self._add_seed(model, SS, PP, dtype, quantity, well, step, 1.0, seeds)
+                change = np.array([np.sum(seeds[0] * dSS) + np.sum(seeds[1] * dPP) + seeds[2] @ dlogWI
+                                   for dSS, dPP, dlogWI in tangents])
+                for slope, amounts in slopes.values():
+                    change = change + slope[position][dtype][0] * amounts
+                row[dtype] = change
+            rows.append(row)
+
+        frame = pd.DataFrame(rows, index=self.true_order[1])
+        frame.index.name = self.report_type
+        return frame
+
+    def _scalars(self, state: dict) -> list:
+        """The state's variables besides the permeability, which must be scalars of the fluid."""
+        fluid_parameters = {f.name for f in dataclass_fields(self.model.fluid)}
+        scalars = sorted(set(state) - {self.state_variable})
+        if set(scalars) - fluid_parameters:
+            raise NotImplementedError(
+                f"The state also has {sorted(set(scalars) - fluid_parameters)}; the sensitivity is only "
+                "with respect to the permeability and the scalars of the fluid."
+            )
+        return scalars
+
+    def _linearization(self, state: dict) -> dict:
+        """The run of ``state`` and the linearization of each of its steps, kept until another state is asked for.
+
+        A scheme asks for many products at one state: every sum of
+        :meth:`run_vjp`, and a Hessian action is a :meth:`run_jvp` followed by a
+        :meth:`run_vjp`. They share the simulation, the tapes (``minires.tlm``'s
+        linearization of a step, with its factorization) and the scalars'
+        slopes, at the price of holding them.
+        """
+        from minires import tlm
+
+        kept = self._linearized
+        if kept is None or kept["state"].keys() != state.keys() or not all(
+                np.array_equal(kept["state"][name], state[name]) for name in state):
+            self._scalars(state)  # refused before anything is simulated
+            model, SS, PP = self._simulate(state)
+            # A MiniRes without the tangent linear model has no tapes to share either: its sweeps linearize anew
+            tapes = None
+            if hasattr(tlm, "tlm"):
+                tapes = [tlm.linearize(model, self.dt, SS[k], PP[k], k) for k in range(len(SS) - 1)]
+            kept = {"state": {name: np.array(value, dtype=float) for name, value in state.items()},
+                    "run": (model, SS, PP), "tapes": tapes, "slopes": {}}
+            self._linearized = kept
+        return kept
+
+    def _scalar_slope(self, lin: dict, state: dict, name: str) -> list:
+        """The records' derivative with respect to the fluid's scalar ``name``, one dict per report point."""
+        if name not in lin["slopes"]:
             # shortcut: a central difference, at two simulations per scalar. The step is wide
             # because the response is only piecewise smooth (the number of transport sub-steps
             # follows the CFL number, which the fluid sets): a narrow one measures the jumps. That
@@ -468,9 +563,11 @@ class MiniRes:
             # differentiate the relative permeabilities with respect to their parameters.
             value = float(np.ravel(state[name])[0])
             h = 1e-2 * max(1.0, abs(value))
-            plus, minus = (sums({**state, name: np.array([value + d])}) for d in (h, -h))
-            products[name] = ((plus - minus) / (2 * h))[:, None]
-        return products
+            plus, minus = (self.records(*self._simulate({**state, name: np.array([value + d])})[:2])
+                           for d in (h, -h))
+            lin["slopes"][name] = [{dtype: (up[dtype] - down[dtype]) / (2 * h) for dtype in up}
+                                   for up, down in zip(plus, minus)]
+        return lin["slopes"][name]
 
     def _simulate(self, state: dict) -> tuple:
         """Run the member on its own copy of the model: ``(model, SS, PP)``."""
@@ -550,23 +647,28 @@ class MiniRes:
         np.add.at(dP[step], cells[free], d_rate / (PP[step][cells[free]] - np.asarray(wells.actual_bhp)[free, k]))
         dlogWI[free] += d_rate
 
-    def _state_gradient(self, model, SS, PP, dS: np.ndarray, dP: np.ndarray, dlogWI: np.ndarray) -> np.ndarray:
+    def _completions(self, model, PP) -> tuple:
+        """Per completion: its cell, whether its well index follows K, and its drawdown ``p_bh - p_cell`` per step."""
+        wells = model.wells
+        group = np.arange(wells.nComp) if wells.group is None else np.asarray(wells.group)
+        cells = model.xy2ind(wells.xy[:, 0], wells.xy[:, 1])
+        from_K = np.array([("rw" in record or "path" in record) and "WI" not in record
+                           for record in self.well_records], dtype=bool)[group]
+        return cells, from_K, np.asarray(wells.actual_bhp) - PP[1:, cells].T
+
+    def _state_gradient(self, model, SS, PP, dS: np.ndarray, dP: np.ndarray, dlogWI: np.ndarray,
+                        tapes=None) -> np.ndarray:
         """The backward sweep from the seeds, as a gradient with respect to the state vector."""
         from minires import tlm
 
-        wells = model.wells
-        grad = tlm.adjoint(model, self.dt, SS, PP, dS, dP)
+        grad = tlm.adjoint(model, self.dt, SS, PP, dS, dP, **({} if tapes is None else {"tapes": tapes}))
         dlogK = grad.logK.sum(0).ravel()  # isotropic: the state feeds both components
 
         # MiniRes holds the well indices fixed, but those derived from K (Peaceman's, of the wells
         # given an `rw`) are proportional to it. A well index only enters as WI λ_t (p_bh - p_cell),
         # as the BHP control does, so its gradient follows from that of the control.
-        group = np.arange(wells.nComp) if wells.group is None else np.asarray(wells.group)
-        cells = model.xy2ind(wells.xy[:, 0], wells.xy[:, 1])
-        drawdown = np.asarray(wells.actual_bhp) - PP[1:, cells].T
+        cells, from_K, drawdown = self._completions(model, PP)
         dlogWI = dlogWI + np.nansum(grad.bhp * drawdown, axis=1)
-        from_K = np.array([("rw" in record or "path" in record) and "WI" not in record
-                           for record in self.well_records], dtype=bool)[group]
         np.add.at(dlogK, cells[from_K], dlogWI[from_K])
 
         dlogK = dlogK.reshape(model.shape)

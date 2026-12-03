@@ -19,8 +19,8 @@ Flags accept `true`/`false`, `yes`/`no` and the Python booleans. A key marked
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `scheme` | Algorithm: `esmda`, `es`, `enkf`, `lmenrml`, `gnenrml`, `lowrankgn`, `svgd`. `pipt.available_schemes()` lists every `(scheme, analysis)` pair. | required |
-| `analysis` | Analysis flavour the scheme runs: `approx`, `full`, `subspace` (ensemble Kalman schemes); `subspace2` (ES-MDA, LM-EnRML, GN-EnRML); `margis` (GN-EnRML); `enif` (ES-MDA, see the `[dataassim.enif]` block below); `laplace` (`lowrankgn` only); `adjoint` (`svgd` only). `subspace2` solves for the ensemble transform directly and uses the analytic data covariance, so it reads neither `energy` nor `iteration.energy`. | `approx` |
+| `scheme` | Algorithm: `esmda`, `es`, `enkf`, `lmenrml`, `gnenrml`, `lowrankgn`, `lowrankcg`, `svgd`. `pipt.available_schemes()` lists every `(scheme, analysis)` pair. | required |
+| `analysis` | Analysis flavour the scheme runs: `approx`, `full`, `subspace` (ensemble Kalman schemes); `subspace2` (ES-MDA, LM-EnRML, GN-EnRML); `margis` (GN-EnRML); `enif` (ES-MDA, see the `[dataassim.enif]` block below); `laplace` (`lowrankgn` and `lowrankcg`); `adjoint` (`svgd` only). `subspace2` solves for the ensemble transform directly and uses the analytic data covariance, so it reads neither `energy` nor `iteration.energy`. | `approx` |
 | `energy` | Truncation energy of the SVD in ES-MDA, ES and EnKF; a fraction, or a percentage when greater than 1. The iterative schemes read `iteration.energy`. | `0.98` |
 | `emp_cov` | The variance file holds an ensemble of observation errors; the analyses use that empirical covariance. Flag. | off |
 
@@ -63,6 +63,28 @@ has `success=False` and `x` contains only the last feasible centre; no posterior
 MiniRes adjoints do not support rate-controlled multi-completion wells whose rate allocation
 depends on permeability.
 
+`lowrankcg` is `lowrankgn` with another way to the step: inexact Newton-CG. It never takes a row of the
+Jacobian while iterating. Conjugate gradients, preconditioned by the prior covariance, solve the same
+Gauss–Newton system from Hessian actions, each one forward (tangent) sweep followed by one backward
+sweep, so it needs a simulator with `run_jvp` as well as `run_vjp`. It reads `max_iter`,
+`data_misfit_tol`, `max_inner_iter` and, for its final samples, `energy`, `max_rank` and
+`full_jacobian`, as `lowrankgn` does, and refuses `lambda`, `lambda_min` and `lambda_factor`: a
+rejected step is halved, up to `max_inner_iter` times, until the objective has fallen by `c_armijo`
+(default `1e-4`) of what the gradient promises. Its own keys:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `gradient_tol` | Stop when the gradient's norm, in the metric of the prior covariance, is this share of its first. | `1e-6` |
+| `cg_coarse_tol` | The loosest relative tolerance of a CG solve; it tightens to `sqrt(|g| / |g_0|)` as the gradient falls. | `0.5` |
+| `cg_max_iter` | Upper bound on the CG iterations of one Newton step, each a forward and a backward sweep. | `100` |
+| `cg_reorthogonalize` | Keep the residuals of a CG solve orthogonal explicitly, at two stored state vectors per CG iteration. Without it a long solve takes more iterations, and one whose sweeps the simulator solves iteratively, so that the Hessian actions carry an error, can stall above its tolerance. | `true` |
+| `c_armijo` | Share of the decrease promised by the gradient that an accepted step must achieve. | `1e-4` |
+
+A state at one of its `limits` that the gradient pushes against is held there for the iteration; the CG
+solve and the gradient's norm are those of the other states. The MiniRes wrapper implements
+`run_jvp` with MiniRes's tangent linear model, `minires.tlm.tlm`, which needs a MiniRes later than 0.3.2,
+under the same restrictions as `run_vjp`.
+
 ### Laplace: prior factor and posterior samples (`[dataassim.laplace]`, optional)
 
 `ensemble.ne` sets the number of prior members. `posterior_samples` sets the
@@ -71,7 +93,7 @@ and `posterior_samples = 100`, PET forecasts eight prior members, one centre per
 trial, and 100 posterior members. Increasing only `posterior_samples` does not
 change the data basis or MAP estimate.
 
-Both Gauss–Newton variants choose the prior in the following order:
+All Gauss–Newton variants choose the prior in the following order:
 
 1. **Supplied sparse precision.** `precision = "Q.npz"` factors the joint precision in PET state-row order,
    including correlations between variables. Alternatively, `precision = { permx = "Qk.npz" }` supplies a

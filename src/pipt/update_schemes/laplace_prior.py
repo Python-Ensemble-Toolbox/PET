@@ -100,6 +100,14 @@ def apply_cov(blocks, rhs):
     return out
 
 
+def apply_precision(blocks, dx):
+    """Apply Q, the inverse of B, to one vector."""
+    out = np.empty_like(dx, dtype=float)
+    for block in blocks:
+        out[block.rows] = block.precision_product(dx[block.rows])
+    return out
+
+
 def prior_cost(blocks, dx):
     total = 0.0
     for block in blocks:

@@ -45,6 +45,7 @@ from pipt.update_schemes.enkf import EnKF
 from pipt.update_schemes.enrml import GNEnRML, LMEnRML, co_lm_enrml, gn_enrml
 from pipt.update_schemes.es import ES
 from pipt.update_schemes.esmda import ESMDA
+from pipt.update_schemes.lowrank_cg import LowRankCG
 from pipt.update_schemes.lowrank_gn import LowRankGN
 from pipt.update_schemes.svgd import SVGD
 # esmda_hybrid is a multilevel variant and lives with the multilevel machinery.
@@ -81,6 +82,8 @@ SPECIAL_SCHEMES: dict[tuple[str, str], type] = {
     ("esmda", "hybrid"): esmda_hybrid,
     # Moves one point and samples about it; no analysis of an ensemble to choose.
     ("lowrankgn", "laplace"): LowRankGN,
+    # The same, its step from conjugate gradients on Hessian actions instead of rows of the Jacobian.
+    ("lowrankcg", "laplace"): LowRankCG,
     # Stein variational gradient descent on the simulator's weighted adjoint.
     ("svgd", "adjoint"): SVGD,
 }
