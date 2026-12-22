@@ -13,7 +13,6 @@ import pytest
 
 from misc.sampling import gen_real
 from misc.structures import PETDataFrame
-from pipt.ensembles import AssimilationEnsemble
 from pipt.update_schemes.analysis.approx import approx_update
 from pipt.update_schemes.registry import get_scheme
 
@@ -82,10 +81,7 @@ class _Linear:
 
 
 def _one_step(scheme, analysis="approx", cov_data=CD, **options):
-    """The real scheme, about to take one step on `d = G x`, with `G` and the prior it starts from.
-
-    The covariance is on the ensemble before the scheme perturbs the data, as a run would have it.
-    """
+    """The real scheme, about to take one step on `d = G x`, with `G` and the prior it starts from."""
     nx, ne = 3, 40
     nd = CD.shape[0]
     rng = np.random.RandomState(2)
@@ -93,7 +89,12 @@ def _one_step(scheme, analysis="approx", cov_data=CD, **options):
     np.savez("prior.npz", x=prior)
     index = pd.Index(range(nd), name="index")
     PETDataFrame(pd.DataFrame({"value": d}, index=index)).to_pickle("data.pkl")
-    PETDataFrame(pd.DataFrame({"value": [["abs", v] for v in np.diag(CD)]}, index=index)).to_pickle("var.pkl")
+    if np.ndim(cov_data) == 2:
+        np.savez("cov.npz", cov=cov_data)
+        cells = [["cd", "cov.npz"]] * nd
+    else:
+        cells = [["abs", v] for v in cov_data]
+    PETDataFrame(pd.DataFrame({"value": cells}, index=index)).to_pickle("var.pkl")
     keys_da = {
         "scheme": scheme, "analysis": analysis, "obsname": "index", "datatype": ["value"],
         "truedataindex": list(range(nd)), "assimindex": list(range(nd)),
@@ -102,9 +103,7 @@ def _one_step(scheme, analysis="approx", cov_data=CD, **options):
     }
     keys_en = {"ne": ne, "state": ["x"], "importstate": "prior.npz", "seed": 0, "disable_tqdm": True,
                "prior_x": {"mean": [0.0] * nx, "var": 1.0, "grid": [nx, 1]}}
-    ensemble = AssimilationEnsemble(keys_da, keys_en, _Linear(G))
-    ensemble.cov_data = cov_data    # no config gives a full covariance yet (#211)
-    return get_scheme(scheme, analysis)(keys_da, keys_en, ensemble.sim, ensemble=ensemble), G, prior
+    return get_scheme(scheme, analysis)(keys_da, keys_en, _Linear(G)), G, prior
 
 
 @pytest.mark.parametrize("scheme, analysis", [

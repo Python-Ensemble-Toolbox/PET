@@ -12,7 +12,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from misc.structures import PETDataFrame
+from misc.structures import DataLayout, PETDataFrame
 
 class DataReader:
     """Reads the observed data and its variance, as frames, from the files a config names."""
@@ -30,6 +30,9 @@ class DataReader:
         # Sparse infor for data compression (for seismic data)
         self.sparse = kwargs.get('sparse_info', None)
         self.sparse_data = []
+
+        # The full data covariance, if the variance file names one (set by get_variance)
+        self.cov = None
 
         # Error handling for missing data or variance
         if self.data is None:
@@ -77,17 +80,25 @@ class DataReader:
 
 
     def get_variance(self, data_df: PETDataFrame, sparse_data: list=None) -> PETDataFrame:
-        """The variance frame on ``data_df``'s geometry, from ``['abs', v]``, ``['rel', percent]``, ``['emp', ensemble]`` or ``['cd', file]`` cells; a compressed vintage gets its estimated noise squared."""
+        """The variance frame on ``data_df``'s geometry, from ``['abs', v]``, ``['rel', percent]``, ``['emp', ensemble]`` or ``['cd', file]`` cells; a compressed vintage gets its estimated noise squared.
+
+        ``['cd', file]`` names the covariance of all the data. It is kept in ``self.cov``, and the frame holds its diagonal.
+        """
         if isinstance(self.var, str):
             _df = self._read_from_file(self.var)
         else:
             msg = f"Unsupported variance type: {type(self.var)}. Expected str (file path)."
             raise TypeError(msg)
 
+        layout = DataLayout.from_frame(data_df)
+        self.cov = self._read_covariance(_df, layout.nd)
+        if self.cov is not None:
+            return layout.to_frame(np.diag(self.cov)).astype(float, errors='ignore')
+
         # Fill in dataframe
         vintage = 0
         df = PETDataFrame(columns=data_df.columns, index=data_df.index)
-        for i, idx in enumerate(data_df.index):
+        for idx in data_df.index:
             for c, col in enumerate(data_df.columns):
 
                 if (data_df.loc[idx, col] is not None) and (not np.isnan(data_df.loc[idx, col]).any()):
@@ -106,7 +117,6 @@ class DataReader:
                         var = self._extract_cell_variance(
                             _df.loc[idx, col],
                             data_df.loc[idx, col],
-                            i,
                             c,
                         )
 
@@ -146,11 +156,46 @@ class DataReader:
         return df
 
 
-    def _extract_cell_variance(self, var_cell, data_cell, i, c):
-
+    @staticmethod
+    def _parse_cell(var_cell):
+        """A cell of the variance file as a list: a ``.csv`` file holds ``['abs', 0.5]`` as text."""
         if isinstance(var_cell, str) and var_cell.strip().startswith('['):
-            # Example: "['abs', 0.5]" --> ['abs', 0.5]
-            var_cell = ast.literal_eval(var_cell)
+            return ast.literal_eval(var_cell)
+        return var_cell
+
+
+    def _read_covariance(self, var_df, nd):
+        """The covariance of the ``nd`` data if the variance cells are ``['cd', file]``, else ``None``.
+
+        Its rows are those of the data vector, ref :class:`misc.structures.DataLayout`.
+        """
+        cells = [self._parse_cell(cell) for cell in var_df.to_numpy().ravel()]
+        cells = [cell for cell in cells if isinstance(cell, (list, tuple)) and cell]
+        files = {cell[1] if str(cell[0]).lower() == 'cd' else None for cell in cells}
+        if files <= {None}:
+            return None
+        if len(files) > 1:
+            raise ValueError("['cd', file] is the covariance of all the data: every cell of the variance file must name the same file.")
+        if self.info.get('emp_cov') in ('yes', True):
+            raise ValueError("'emp_cov' takes an ensemble of errors, ['emp', ensemble], not a covariance, ['cd', file].")
+
+        file = files.pop()
+        with np.load(file) as npzfile:
+            cov = npzfile[npzfile.files[0]]
+        if cov.shape != (nd, nd):
+            raise ValueError(f"{file} holds an array of shape {cov.shape}; the covariance of the {nd} observed values has shape {(nd, nd)}.")
+        if not np.allclose(cov, cov.T, atol=1e-8 * np.abs(cov).max()):
+            raise ValueError(f"The covariance in {file} must be finite and symmetric.")
+        try:
+            np.linalg.cholesky(cov)
+        except np.linalg.LinAlgError as error:
+            raise ValueError(f"The covariance in {file} is not positive definite.") from error
+        return cov
+
+
+    def _extract_cell_variance(self, var_cell, data_cell, c):
+
+        var_cell = self._parse_cell(var_cell)
 
         # Variance given as relative percentage (e.g., ['rel', 5] means 5% of the data value)
         if var_cell[0].lower() == 'rel':
@@ -174,14 +219,6 @@ class DataReader:
         # Variance given as empirical ensemble (e.g., ['emp', [300, 350, 244, ...]]).
         elif (var_cell[0].lower() == 'emp'):
             return var_cell[1]
-
-        # Variance given as full covariance matrix (e.g., ['cd', 'covfile.npz']).
-        elif (var_cell[0].lower() == 'cd') and (var_cell[1].endswith('.npz')):
-            # Populate once
-            if not hasattr(self, 'cov'):
-                covfile = np.load(var_cell[1], allow_pickle=True)['cov']
-                self.cov = covfile[covfile.files[0]]
-            return self.cov[i*c, i*c]
 
         # Return None if no data for this cell
         elif data_cell is None:

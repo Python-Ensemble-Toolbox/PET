@@ -119,6 +119,8 @@ class LowRankGN(AssimilationScheme):
         unsupported += [key for key in ("multilevel",) if key in ensemble.keys_en]
         if unsupported:
             raise NotImplementedError(f"lowrankgn does not support the option(s) {unsupported}.")
+        if np.ndim(getattr(ensemble, "cov_data", None)) == 2:
+            raise NotImplementedError("lowrankgn weights each datum by its variance; it does not support a full data covariance.")
         if not hasattr(self.sim, "run_vjp"):
             raise TypeError(
                 f"lowrankgn needs a simulator with a run_vjp(state, weights) method; "

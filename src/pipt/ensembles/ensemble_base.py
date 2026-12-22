@@ -10,7 +10,6 @@ Previously ``pipt.loop.ensemble.Ensemble``; that module has been removed.
 import os.path
 
 import numpy as np
-from scipy.linalg import cholesky
 from misc.sampling import gen_real
 from misc.structures import DataLayout
 from input_output.config import ConfigError, fatal_problems, normalize_dataassim, normalize_ensemble
@@ -176,6 +175,8 @@ class AssimilationEnsemble(ForecastMixin, OutlierMixin, LocalAnalysisMixin, Base
         self.data_layout = DataLayout.from_frame(self.data_df)
         self.obs_vector = self.data_layout.vector(self.data_df)
         self.obs_variance = self._observation_variance()
+        if reader.cov is not None:
+            self.cov_data = self._observation_covariance(reader.cov)
 
         self.keys_da['datatype'] = reader.datatype
         self.keys_da['truedataindex'] = reader.truedataindex
@@ -280,6 +281,14 @@ class AssimilationEnsemble(ForecastMixin, OutlierMixin, LocalAnalysisMixin, Base
             raise ValueError(f"the data variance is NaN for observed cells {bad!r}")
         return variance
 
+    def _observation_covariance(self, cov):
+        """The full data covariance ``(nd, nd)`` of the config, scaled as the observations are."""
+        if not self.data_df.is_scaled:
+            return cov
+        span = self.data_df.scale_max - self.data_df.scale_min
+        span = span.loc[self.data_layout.row_datatypes()].to_numpy(dtype=float)
+        return cov / np.outer(span, span)
+
     def perturb_observations(self, vecObs):
         '''
         Generate the perturbed observed data ensemble
@@ -298,11 +307,7 @@ class AssimilationEnsemble(ForecastMixin, OutlierMixin, LocalAnalysisMixin, Base
 
         # Generate ensemble of perturbed observed data
         if extract.is_enabled(self.keys_da.get('emp_cov', False)):
-            if hasattr(self, 'cov_data'):  # cd matrix has been imported
-                # enObs: samples from N(0,Cd)
-                enObs = cholesky(self.cov_data).T @ self.rng.randn(self.cov_data.shape[0], self.ne)
-            else:
-                enObs = self.obs_variance   # (nd, ne): the empirical error ensemble
+            enObs = self.obs_variance   # (nd, ne): the empirical error ensemble
 
             # Center the ensemble of perturbed observed data
             # enObs = vecObs[:, np.newaxis] - enObs

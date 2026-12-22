@@ -29,7 +29,7 @@ Flags accept `true`/`false`, `yes`/`no` and the Python booleans. A key marked
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `data` | Observations: a `.csv`, `.pkl` or `.npz` file with one row per report label and one column per data type. A cell may name a `.npz` file holding a vector (seismic). `truedata` is the older spelling. | required |
-| `datavar` | Variance file on the same geometry. Each cell is `['abs', v]`, `['rel', percent]`, `['emp', ensemble]` or `['cd', covariance.npz]`. `var` is the older spelling. | required |
+| `datavar` | Variance file on the same geometry. Each cell is `['abs', v]`, `['rel', percent]` or `['emp', ensemble]`; for correlated errors, every cell is `['cd', covariance.npz]` (see below). `var` is the older spelling. | required |
 | `obsname` | Name of the report-label index (times, dates, steps). Not needed when `data` is a dict carrying `index_name`. | required |
 | `datatype` | Data types to assimilate. Normally given in the simulator section and copied here. | from the data file |
 | `assimindex`, `truedataindex` | Derived from the data file at load time; a value written here is replaced. | derived |
@@ -37,6 +37,22 @@ Flags accept `true`/`false`, `yes`/`no` and the Python booleans. A key marked
 | `scale` | `[types, factor]`: multiply the predictions of the named data types by `factor`. | none |
 | `remove_outliers` | Replace members whose normalised misfit is more than four standard deviations from the mean after every forecast. *Presence.* | off |
 | `actnum` | `.npz` with an `actnum` mask, used by the iterative schemes and QA/QC to map a field back to the grid. | none |
+
+### Correlated observation errors: `['cd', covariance.npz]`
+
+Correlated observation errors need a full data covariance. Save it in an `.npz` file and name that file in
+every cell of the variance file. The first array in it is the matrix: symmetric, positive definite and in the
+units of the data (`scale_data` rescales it with them).
+
+The matrix has one row and one column per observed value, in the order of the data file: label by label and,
+within a label, data type by data type in the order of the columns. An empty cell has no row, and a cell with a
+vector has one row for each of its values. For the types `WOPR` and `WBHP` at the labels `10` and `20`, with no
+`WBHP` at `10`, the rows are `WOPR` at `10`, `WOPR` at `20` and `WBHP` at `20`.
+
+The perturbed observations, the updates and the data misfit use the whole matrix; QA/QC and `remove_outliers`
+use its diagonal. `lowrankgn` and `lowrankcg` take one variance per datum and refuse a full covariance. The
+`margis` analysis gives each data type its own error scale and refuses errors that are correlated between types.
+A full covariance cannot be combined with `emp_cov`.
 
 ### Iteration (`lmenrml`, `gnenrml`): the `[dataassim.iteration]` block
 
@@ -56,7 +72,7 @@ Flags accept `true`/`false`, `yes`/`no` and the Python booleans. A key marked
 the data basis), `max_rank` (an upper bound on the size of that basis; default none), `full_jacobian` (no basis: the sensitivity of every datum, one backward sweep each; default false), `max_inner_iter`, and `lambda`, `lambda_min`, `lambda_factor` with the defaults
 `10`, `0.01`, `10`. It needs a simulator with `run_vjp`. It
 refuses `multilevel`, `localization`, `localanalysis`, `compress`, `scale_data`, `scale`, `emp_cov` and
-`remove_outliers`, as well as `post_process_forecast`. Observation variances must be finite and
+`remove_outliers`, as well as `post_process_forecast` and a full data covariance. Observation variances must be finite and
 strictly positive. The prior cost, forecast and accepted MAP use the same bounded trial; final
 Gaussian draws are clipped to the configured limits. If all trial forecasts fail, the result
 has `success=False` and `x` contains only the last feasible centre; no posterior is forecast.
