@@ -45,9 +45,10 @@ def _scheme(cd, factor, proj, nx):
         localization=types.SimpleNamespace(name='none', info={}))
 
 
-def _exact_step(X, Y, E, cd, proj):
+def _exact_step(X, Y, E, cd, proj, taper=1.0):
     Xa, Ya = X @ proj, Y @ proj
-    return Xa @ Ya.T @ np.linalg.solve(Ya @ Ya.T + cd, E - Y)
+    gain = Xa @ Ya.T @ np.linalg.inv(Ya @ Ya.T + cd)
+    return (taper * gain) @ (E - Y)
 
 
 def test_the_approx_step_uses_the_full_data_covariance():
@@ -80,10 +81,10 @@ class _Linear:
         return [{"value": np.array([y])} for y in self.G @ state["x"]]
 
 
-def _one_step(scheme, analysis="approx"):
+def _one_step(scheme, analysis="approx", cov_data=CD, **options):
     """The real scheme, about to take one step on `d = G x`, with `G` and the prior it starts from.
 
-    The full covariance is on the ensemble before the scheme perturbs the data, as a run would have it.
+    The covariance is on the ensemble before the scheme perturbs the data, as a run would have it.
     """
     nx, ne = 3, 40
     nd = CD.shape[0]
@@ -97,12 +98,12 @@ def _one_step(scheme, analysis="approx"):
         "scheme": scheme, "analysis": analysis, "obsname": "index", "datatype": ["value"],
         "truedataindex": list(range(nd)), "assimindex": list(range(nd)),
         "data": "data.pkl", "datavar": "var.pkl", "energy": 1.0,
-        "mda": {"tot_assim_steps": 1, "inflation_param": [1]},
+        "mda": {"tot_assim_steps": 1, "inflation_param": [1]}, **options,
     }
     keys_en = {"ne": ne, "state": ["x"], "importstate": "prior.npz", "seed": 0, "disable_tqdm": True,
                "prior_x": {"mean": [0.0] * nx, "var": 1.0, "grid": [nx, 1]}}
     ensemble = AssimilationEnsemble(keys_da, keys_en, _Linear(G))
-    ensemble.cov_data = CD      # no config gives a full covariance yet (#211)
+    ensemble.cov_data = cov_data    # no config gives a full covariance yet (#211)
     return get_scheme(scheme, analysis)(keys_da, keys_en, ensemble.sim, ensemble=ensemble), G, prior
 
 
@@ -132,3 +133,16 @@ def test_the_prior_and_the_posterior_are_scored_with_the_full_data_covariance(sc
 
     assert run.prior_data_misfit_mean == pytest.approx(_misfit(G @ prior, prior_enObs), rel=1e-10)
     assert run.data_misfit_mean == pytest.approx(_misfit(G @ run.enX, run.enObs), rel=1e-10)
+
+
+@pytest.mark.parametrize("cov_data, cd", [(CD, CD), (np.diag(CD), np.diag(np.diag(CD)))], ids=["full", "variances"])
+def test_the_distance_taper_applies_to_the_gain_on_the_data(cov_data, cd):
+    """`T[i, j]` is the taper between state `i` and datum `j`, and a full `C_d` mixes the data when they are scaled."""
+    entries = [{"taper": "gc", "x": j % 3, "y": 0, "radius": 1, "data_type": "value", "time": j, "param": "x"}
+               for j in range(len(cd))]
+    run, G, prior = _one_step(
+        "esmda", cov_data=cov_data, localization={"name": "distance_loc", "field": [1, 3, 1], "entries": entries})
+    run.run_assimilation()
+
+    expected = prior + _exact_step(prior, G @ prior, run.enObs, cd, run.ensemble.proj, run.localization().toarray())
+    np.testing.assert_allclose(np.asarray(run.enX, dtype=float), expected, rtol=1e-10, atol=1e-12)
