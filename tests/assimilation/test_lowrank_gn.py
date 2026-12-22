@@ -257,6 +257,14 @@ def scalar_scheme(*, variance=1., limits=None, iteration=None, **options):
                      Linear(np.eye(1)))
 
 
+def test_a_full_data_covariance_is_refused():
+    np.savez("cov.npz", [[1.0]])
+    index = pd.Index([0], name="index")
+    PETDataFrame(pd.DataFrame({"value": [["cd", "cov.npz"]]}, index=index)).to_pickle("cd.pkl")
+    with pytest.raises(NotImplementedError, match="full data covariance"):
+        scalar_scheme(datavar="cd.pkl")
+
+
 def test_map_at_a_bound_scores_and_samples_about_the_feasible_centre():
     scheme = scalar_scheme(limits=[-10., 1.])
     result = scheme.run_assimilation()

@@ -44,9 +44,10 @@ def _scheme(cd, factor, proj, nx):
         localization=types.SimpleNamespace(name='none', info={}))
 
 
-def _exact_step(X, Y, E, cd, proj):
+def _exact_step(X, Y, E, cd, proj, taper=1.0):
     Xa, Ya = X @ proj, Y @ proj
-    return Xa @ Ya.T @ np.linalg.solve(Ya @ Ya.T + cd, E - Y)
+    gain = Xa @ Ya.T @ np.linalg.inv(Ya @ Ya.T + cd)
+    return (taper * gain) @ (E - Y)
 
 
 def test_the_approx_step_uses_the_full_data_covariance():
@@ -79,12 +80,8 @@ class _Linear:
         return [{"value": np.array([y])} for y in self.G @ state["x"]]
 
 
-@pytest.mark.parametrize("analysis", ["approx", "full", "subspace2"])
-def test_one_esmda_step_is_the_es_step_with_the_full_data_covariance(analysis):
-    """The real scheme, with the full covariance set on the ensemble as a run would have it.
-
-    `subspace` is left out: it uses the sample covariance of the perturbed data, not `C_d`.
-    """
+def _one_step(scheme, analysis="approx", cov_data=CD, **options):
+    """The real scheme, about to take one step on `d = G x`, with `G` and the prior it starts from."""
     nx, ne = 3, 40
     nd = CD.shape[0]
     rng = np.random.RandomState(2)
@@ -92,19 +89,59 @@ def test_one_esmda_step_is_the_es_step_with_the_full_data_covariance(analysis):
     np.savez("prior.npz", x=prior)
     index = pd.Index(range(nd), name="index")
     PETDataFrame(pd.DataFrame({"value": d}, index=index)).to_pickle("data.pkl")
-    PETDataFrame(pd.DataFrame({"value": [["abs", v] for v in np.diag(CD)]}, index=index)).to_pickle("var.pkl")
+    if np.ndim(cov_data) == 2:
+        np.savez("cov.npz", cov=cov_data)
+        cells = [["cd", "cov.npz"]] * nd
+    else:
+        cells = [["abs", v] for v in cov_data]
+    PETDataFrame(pd.DataFrame({"value": cells}, index=index)).to_pickle("var.pkl")
     keys_da = {
-        "scheme": "esmda", "analysis": analysis, "obsname": "index", "datatype": ["value"],
+        "scheme": scheme, "analysis": analysis, "obsname": "index", "datatype": ["value"],
         "truedataindex": list(range(nd)), "assimindex": list(range(nd)),
         "data": "data.pkl", "datavar": "var.pkl", "energy": 1.0,
-        "mda": {"tot_assim_steps": 1, "inflation_param": [1]},
+        "mda": {"tot_assim_steps": 1, "inflation_param": [1]}, **options,
     }
     keys_en = {"ne": ne, "state": ["x"], "importstate": "prior.npz", "seed": 0, "disable_tqdm": True,
                "prior_x": {"mean": [0.0] * nx, "var": 1.0, "grid": [nx, 1]}}
-    run = get_scheme("esmda", analysis)(keys_da, keys_en, _Linear(G))
-    run.ensemble.cov_data = CD      # no config gives a full covariance yet (#211)
+    return get_scheme(scheme, analysis)(keys_da, keys_en, _Linear(G)), G, prior
+
+
+@pytest.mark.parametrize("scheme, analysis", [
+    ("esmda", "approx"), ("esmda", "full"), ("esmda", "subspace2"), ("es", "approx"), ("enkf", "approx"),
+])
+def test_one_step_is_the_es_step_with_the_full_data_covariance(scheme, analysis):
+    """`subspace` is left out: it uses the sample covariance of the perturbed data, not `C_d`."""
+    run, G, prior = _one_step(scheme, analysis)
     run.run_assimilation()
 
-    proj = (np.eye(ne) - np.ones((ne, ne)) / ne) / np.sqrt(ne - 1)
-    expected = prior + _exact_step(prior, G @ prior, run.enObs, CD, proj)
+    expected = prior + _exact_step(prior, G @ prior, run.enObs, CD, run.ensemble.proj)
+    np.testing.assert_allclose(np.asarray(run.enX, dtype=float), expected, rtol=1e-10, atol=1e-12)
+
+
+def _misfit(Y, E):
+    """The mean over the members of `(y - e)^T C_d^{-1} (y - e)`."""
+    r = Y - E
+    return np.mean(np.sum(r * np.linalg.solve(CD, r), axis=0))
+
+
+@pytest.mark.parametrize("scheme", ["es", "enkf"])
+def test_the_prior_and_the_posterior_are_scored_with_the_full_data_covariance(scheme):
+    run, G, prior = _one_step(scheme)
+    prior_enObs = run.enObs     # the update draws new ones
+    run.run_assimilation()
+
+    assert run.prior_data_misfit_mean == pytest.approx(_misfit(G @ prior, prior_enObs), rel=1e-10)
+    assert run.data_misfit_mean == pytest.approx(_misfit(G @ run.enX, run.enObs), rel=1e-10)
+
+
+@pytest.mark.parametrize("cov_data, cd", [(CD, CD), (np.diag(CD), np.diag(np.diag(CD)))], ids=["full", "variances"])
+def test_the_distance_taper_applies_to_the_gain_on_the_data(cov_data, cd):
+    """`T[i, j]` is the taper between state `i` and datum `j`, and a full `C_d` mixes the data when they are scaled."""
+    entries = [{"taper": "gc", "x": j % 3, "y": 0, "radius": 1, "data_type": "value", "time": j, "param": "x"}
+               for j in range(len(cd))]
+    run, G, prior = _one_step(
+        "esmda", cov_data=cov_data, localization={"name": "distance_loc", "field": [1, 3, 1], "entries": entries})
+    run.run_assimilation()
+
+    expected = prior + _exact_step(prior, G @ prior, run.enObs, cd, run.ensemble.proj, run.localization().toarray())
     np.testing.assert_allclose(np.asarray(run.enX, dtype=float), expected, rtol=1e-10, atol=1e-12)
