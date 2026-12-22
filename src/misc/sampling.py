@@ -81,7 +81,8 @@ def gen_real(mean, var, number, rng=None, limits=None, return_chol=False):
     Draw for draw the same as ``geostat.decomp.Cholesky.gen_real`` -- the
     same shapes drawn in the same order with the same arithmetic -- so runs
     are bit-identical to what geostat produced; only the stream is a
-    parameter now.
+    parameter now. The factor returned with ``return_chol`` is the transpose
+    of geostat's.
 
     Parameters
     ----------
@@ -97,8 +98,13 @@ def gen_real(mean, var, number, rng=None, limits=None, return_chol=False):
     limits : dict, optional
         ``{'lower': ..., 'upper': ...}`` to clip the realisations to.
     return_chol : bool, optional
-        Also return the factor used: ``sqrt(var)`` for a diagonal, the upper
-        Cholesky factor otherwise.
+        Also return the factor used: ``sqrt(var)`` for a diagonal, the lower
+        Cholesky factor ``L`` (``var = L @ L.T``) otherwise. The analyses
+        scale data with ``solve(factor, .)``, which needs exactly this
+        factor. With the upper factor ``U`` (``var = U.T @ U``) the update
+        would use ``U @ U.T`` in place of ``U.T @ U = var``. That changes
+        both the correlations and the variance of each datum. For a
+        diagonal ``var`` the two are equal.
 
     Returns
     -------
@@ -111,14 +117,14 @@ def gen_real(mean, var, number, rng=None, limits=None, return_chol=False):
     elif np.count_nonzero(var - np.diagonal(var)) == 0:
         factor = np.sqrt(var)                       # diagonal: no factorisation needed
     else:
-        factor = linalg.cholesky(var)               # upper triangular, var = factor.T @ factor
+        factor = linalg.cholesky(var).T             # lower triangular, var = factor @ factor.T
 
     if var.ndim == 1:
         real = (np.dot(np.expand_dims(mean, axis=1), np.ones((1, number)))
                 + np.expand_dims(factor, axis=1) * rng.randn(np.size(mean), number))
     else:
         real = (np.tile(np.reshape(mean, (len(mean), 1)), (1, number))
-                + np.dot(factor.T, rng.randn(np.size(mean), number)))
+                + np.dot(factor, rng.randn(np.size(mean), number)))
 
     if limits is not None:
         real[real > limits['upper']] = limits['upper']

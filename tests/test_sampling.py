@@ -18,6 +18,7 @@ CASES = {
     "variance vector": (np.arange(1.0, 5.0), np.array([0.5, 1.0, 2.0, 4.0])),
     "diagonal covariance": (np.arange(1.0, 5.0), np.diag([0.5, 1.0, 2.0, 4.0])),
     "full covariance": (np.arange(1.0, 5.0), _spd(4, 3)),
+    "larger full covariance": (np.arange(1.0, 51.0), _spd(50, 3)),
     "single element": (np.array([2.0]), np.array(9.0)),
 }
 
@@ -31,7 +32,17 @@ def test_gen_real_reproduces_geostat_draw_for_draw(mean, var, limits):
     actual, actual_factor = gen_real(mean, var, 7, limits=limits, return_chol=True)
 
     np.testing.assert_array_equal(actual, expected)
-    np.testing.assert_array_equal(actual_factor, expected_factor)
+    # geostat returns the upper Cholesky factor; gen_real returns the lower
+    # one, which is what the analyses scale data with. Same numbers, transposed.
+    np.testing.assert_array_equal(actual_factor, np.transpose(expected_factor))
+
+
+def test_the_factor_reproduces_the_covariance():
+    mean, var = CASES["full covariance"]
+    _, factor = gen_real(mean, var, 3, rng=np.random.RandomState(0), return_chol=True)
+
+    np.testing.assert_allclose(factor @ factor.T, var)
+    np.testing.assert_array_equal(factor, np.tril(factor))
 
 
 def test_gen_real_draws_from_the_stream_it_is_handed():
