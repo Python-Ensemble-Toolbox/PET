@@ -163,13 +163,6 @@ class EnKF(AssimilationScheme):
         else:
             self.enPred = self.pred_data.matrix
 
-            #self.cov_data = at.gen_covdata(
-            #    self.datavar,
-            #    self.assim_index,
-            #    self.list_datatypes
-           # )
-            self.cov_data = self.ensemble.obs_variance
-
             self.data_random_state = deepcopy(np.random.get_state())
             self.enObs, self.scale_data = gen_real(
                 self.vecObs,
