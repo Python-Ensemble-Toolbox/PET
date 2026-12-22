@@ -351,7 +351,7 @@ class AssimilationScheme(AnalysisBindingMixin, RestartMixin, ABC):
 
     # The ensemble holds a default, but these four a scheme may compute for
     # itself, so they need setters:
-    #   cov_data    EnKF rebuilds it each calc_analysis.
+    #   cov_data    SVGD sets it, as its ensemble perturbs no observations.
     #   scale_data  EnKF/ESMDA/esmda_hybrid redraw it each iteration.
     #   proj        esmda_hybrid holds one matrix *per level*, not one.
     #   Am          full_update caches it after computing it once.

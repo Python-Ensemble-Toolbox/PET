@@ -22,6 +22,7 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - **A full data covariance is used as given.** With a full (non-diagonal) `cov_data`, the analyses scaled the data with the upper Cholesky factor `U` (`Cd = Uᵀ U`) where they need the lower one, so the step was computed as if the data covariance were `U Uᵀ`. That has other correlations and, in general, other variances than `Cd`. `gen_real` now returns the lower factor, `Uᵀ`, and draws exactly as before, so runs with one variance per datum, and the spatial priors, are unchanged; so is the numerical reference. The fix reaches ES-MDA, LM-EnRML and GN-EnRML with a `cov_data` set by hand on the ensemble, since no config can give a full covariance yet (#211). An LM- or GN-EnRML run resumed from a restart file written before this change keeps the old factor, and so `U Uᵀ`, in every remaining step. ES-MDA, EnKF and ES draw the factor again and are not affected.
+- **EnKF and ES use a full data covariance, not just its variances.** Their analysis step replaced a full `cov_data` with its diagonal. The update then ignored the correlations, and the posterior misfit was scored with the variances but the prior misfit with the full matrix, so the reported reduction compared two different measures. Both now use the matrix throughout. As above, only runs with a `cov_data` set by hand are affected; with one variance per datum the results are identical (#212).
 
 ## [0.3] - 2026-11-19
 
