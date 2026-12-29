@@ -142,7 +142,9 @@ def exact_update(X, G, R, d):
 
 
 def assimilate(scheme, analysis, P, seed):
-    """The posterior ensemble, and the prior ensemble it started from."""
+    """The posterior ensemble, and the prior ensemble it started from.
+
+    The errors `R` are variances, or a covariance if square."""
     nx, nd = len(P["m"]), len(P["d"])
     # Through the Cholesky factor, not `multivariate_normal`, whose SVD makes the draw depend
     # on the platform's linear algebra library: the tolerances hold for these members.
@@ -151,7 +153,9 @@ def assimilate(scheme, analysis, P, seed):
     np.savez("prior.npz", x=prior)
     index = pd.Index(range(nd), name="index")
     PETDataFrame(pd.DataFrame({"value": P["d"]}, index=index)).to_pickle("data.pkl")
-    PETDataFrame(pd.DataFrame({"value": [["abs", r] for r in P["R"]]}, index=index)).to_pickle("var.pkl")
+    np.savez("cov.npz", P["R"])
+    errors = [["abs", r] if P["R"].ndim == 1 else ["cd", "cov.npz"] for r in P["R"]]
+    PETDataFrame(pd.DataFrame({"value": errors}, index=index)).to_pickle("var.pkl")
 
     keys_da = {
         "scheme": scheme, "analysis": analysis, "obsname": "index", "datatype": ["value"],
@@ -208,6 +212,19 @@ def test_the_posterior_is_the_exact_one(scheme, analysis):
     misses = {nx: deviation(scheme, analysis, nx) for nx in DIMENSIONS}
     misses = {nx: miss for nx, miss in misses.items() if miss}
     assert not misses, "; ".join(f"{nx} unknowns: {miss}" for nx, miss in misses.items())
+
+
+@pytest.mark.parametrize("scheme, analysis", COMBOS)
+def test_errors_that_go_together_are_those_of_whitened_data(scheme, analysis):
+    """Data `d` with errors of covariance `L L^T` say what `L^-1 d` says with errors of the identity.
+
+    The random numbers are the same, so the members have to be as well, in every scheme that takes such errors."""
+    P = problem(10)
+    L = np.sqrt(P["R"])[:, None] * np.linalg.cholesky(0.8 ** np.abs(np.subtract.outer(range(4), range(4))))
+    whitened = {**P, "G": np.linalg.solve(L, P["G"]), "d": np.linalg.solve(L, P["d"]), "R": np.ones(4)}
+    posterior, prior = assimilate(scheme, analysis, {**P, "R": L @ L.T}, 0)
+    np.testing.assert_allclose(posterior, assimilate(scheme, analysis, whitened, 0)[0], rtol=1e-6, atol=1e-6)
+    assert not np.allclose(posterior, prior)
 
 
 def test_every_combination_is_checked_or_excluded_for_a_reason():

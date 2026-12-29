@@ -49,10 +49,9 @@ within a label, data type by data type in the order of the columns. An empty cel
 vector has one row for each of its values. For the types `WOPR` and `WBHP` at the labels `10` and `20`, with no
 `WBHP` at `10`, the rows are `WOPR` at `10`, `WOPR` at `20` and `WBHP` at `20`.
 
-The perturbed observations, the updates and the data misfit use the whole matrix; QA/QC and `remove_outliers`
-use its diagonal. `lowrankgn` and `lowrankcg` take one variance per datum and refuse a full covariance. The
-`margis` analysis gives each data type its own error scale and refuses errors that are correlated between types.
-A full covariance cannot be combined with `emp_cov`.
+The perturbed observations, the updates and the data misfit use the whole matrix, in every scheme; QA/QC and
+`remove_outliers` use its diagonal. The `margis` analysis gives each data type its own error scale and refuses errors
+that are correlated between types. A full covariance cannot be combined with `emp_cov`.
 
 ### Iteration (`lmenrml`, `gnenrml`): the `[dataassim.iteration]` block
 
@@ -72,7 +71,7 @@ A full covariance cannot be combined with `emp_cov`.
 the data basis), `max_rank` (an upper bound on the size of that basis; default none), `full_jacobian` (no basis: the sensitivity of every datum, one backward sweep each; default false), `max_inner_iter`, and `lambda`, `lambda_min`, `lambda_factor` with the defaults
 `10`, `0.01`, `10`. It needs a simulator with `run_vjp`. It
 refuses `multilevel`, `localization`, `localanalysis`, `compress`, `scale_data`, `scale`, `emp_cov` and
-`remove_outliers`, as well as `post_process_forecast` and a full data covariance. Observation variances must be finite and
+`remove_outliers`, as well as `post_process_forecast`. Observation variances must be finite and
 strictly positive. The prior cost, forecast and accepted MAP use the same bounded trial; final
 Gaussian draws are clipped to the configured limits. If all trial forecasts fail, the result
 has `success=False` and `x` contains only the last feasible centre; no posterior is forecast.

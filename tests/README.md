@@ -63,6 +63,9 @@ variance ratio, and the tolerances (0.2, and 0.85–1.2) leave a margin above th
 deviations are listed, with their reasons, in `DEVIATIONS` (strict xfails, so a fix shows up)
 and `EXCLUDED`.
 
+Errors that go together are checked without a tolerance for sampling: data with errors of covariance
+`L Lᵀ` must give the same members as `L⁻¹` times the data with independent errors of variance 1.
+
 #### Linear 1D field
 
 `simulator.simple_models.lin_1d`: the state is a 1D field, 150 cells in a row, with a spherical

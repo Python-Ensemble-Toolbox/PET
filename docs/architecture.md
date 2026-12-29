@@ -52,11 +52,11 @@ only in ten small hooks around their control parameter.
 
 `LowRankGN` (`lowrankgn`) is the one scheme that does not update an ensemble. It
 moves a single point to the posterior mode in physical coordinates. For the
-noise-scaled Jacobian rows A, it applies the prior covariance B to form
+noise-whitened Jacobian rows A, it applies the prior covariance B to form
 W = B Aᵀ and solves in data space using AW. A damping retry reuses A, W, AW
 and the covariance-weighted full gradient. No state-sized Hessian or assembled
 B is required. At the final centre it conditions fresh centred prior draws
-using I + AW (without damping) and independent observation noise. Only the
+using I + AW (without damping) and whitened observation noise. Only the
 prior and those posterior samples are forecast as an
 ensemble. The prior uses `ensemble.ne`; the scheme explicitly requests one
 member per trial and `posterior_samples` members for the final forecast. The data directions
@@ -77,7 +77,7 @@ after hIPPYlib's `ReducedSpaceNewtonCG`. It subclasses it and overrides only
 the final Laplace samples are inherited. An iteration takes the gradient (one
 `run_vjp` sum), then solves the Gauss–Newton system by conjugate gradients
 preconditioned with the prior covariance. A Hessian action is `run_jvp` on the
-direction, the result weighted by the inverse data variance and handed to
+direction, the result weighted by the inverse data covariance and handed to
 `run_vjp`, plus the prior precision; no row of the Jacobian is held. The CG
 tolerance follows the gradient (Eisenstat–Walker), and the step is halved
 until the Armijo condition holds. States held at a limit by the gradient are

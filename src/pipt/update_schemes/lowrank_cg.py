@@ -162,7 +162,7 @@ class LowRankCG(LowRankGN):
 
     def _gradient(self, centre):
         """The gradient of the objective at the centre: Q (x − μ) + Gᵀ C_d⁻¹ (g(x) − d)."""
-        residual = (self.centre_pred - self.obs_vector) / self.obs_variance
+        residual = self._whiten(self._whiten(self.centre_pred - self.obs_vector), transpose=True)
         gradient = apply_precision(self.prior_blocks, self.centre - self.mu) + self._weighted_sensitivity(centre, residual)
         if not np.isfinite(gradient).all():
             raise ValueError(f"Nonfinite gradient at MAP iteration {self.iteration}.")
@@ -172,7 +172,8 @@ class LowRankCG(LowRankGN):
         """The Gauss-Newton Hessian of the objective applied to ``v``: a forward sweep, then a backward one."""
         directions = {name: v[None, start:stop] for name, (start, stop) in self.idX.items()}
         change = self.data_layout.matrix(self.sim.run_jvp(centre, directions), 1)[:, 0]
-        return apply_precision(self.prior_blocks, v) + self._weighted_sensitivity(centre, change / self.obs_variance)
+        weights = self._whiten(self._whiten(change), transpose=True)
+        return apply_precision(self.prior_blocks, v) + self._weighted_sensitivity(centre, weights)
 
     # ------------------------------------------------------------------
     # The scheme contract
