@@ -17,7 +17,7 @@ import logging
 
 # Internal imports
 from misc.structures.structures import PETDataFrame
-from misc.structures.layout import StateLayout
+from misc.structures.layout import StateLayout, prior_links
 from misc.sampling import random_stream
 from input_output.config import normalize_ensemble
 
@@ -49,6 +49,9 @@ class BaseEnsemble:
     and prediction runs are performed. General methods that are useful in various ensemble loops have also been
     implemented here.
     """
+
+    #: State variables that only the priors of others use, and that the simulator does not get.
+    prior_only = frozenset()
 
     def __init__(self, keys_en: dict, sim, redund_sim=None):
         """
@@ -118,6 +121,7 @@ class BaseEnsemble:
         # extract information that is given for the prior model
         if 'state' in self.keys_en:
             self.prior_info = extract.extract_prior_info(self.keys_en)
+            self.prior_only = set().union(*prior_links(self.prior_info).values())
         elif 'controls' in self.keys_en:
             self.prior_info = extract.extract_initial_controls(self.keys_en)
 
@@ -284,7 +288,8 @@ class BaseEnsemble:
     # ------------------------------------------------------------------
     def _simulator_input(self, enX, ne):
         """One dict per member, as ``run_fwd_sim`` takes it, with any auxiliary input attached."""
-        sim_input = self.state_layout.member_dicts(enX)
+        sim_input = [{name: values for name, values in member.items() if name not in self.prior_only}
+                     for member in self.state_layout.member_dicts(enX)]
         if self.aux_input is not None:
             for n in range(ne):
                 sim_input[n]['aux_input'] = self.aux_input[n]

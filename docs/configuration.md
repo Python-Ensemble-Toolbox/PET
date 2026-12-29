@@ -307,7 +307,13 @@ forecast and random stream.
 | `var` (or `variance`) | Variance per layer. |
 | `range` (or `corr_length`), `aniso`, `angle`, `vario` | Variogram of a field prior: the shorter range in cells, the ratio of the longer to it, the direction of the longer in degrees clockwise from the first axis of the grid, and the type (`sph`, `exp`, `gau`). |
 | `grid` | `[nx, ny, nz]`; scalars are `[1, 1, 1]`. |
-| `limits` | `[lower, upper]` the realisations and every update are clipped to. |
+| `limits` | `[lower, upper]` the realisations and every update are clipped to. A number with `limits` and no `var` is uniform between them. |
+| `values`, `weights` | For a number that takes one of these `values`, with probabilities in proportion to `weights` (default: equal). |
+
+`var`, `range`, `aniso` and `angle` may name another state variable in the place of a number (`angle = "direction"`).
+Each member of the prior is then drawn with its own draw of that variable. ES, EnKF, ES-MDA and the EnRML schemes run
+with such priors if every `var` is a number, but learn next to nothing about the named variable, since its covariance
+with the data is about zero. The other schemes refuse them.
 
 ### popt additions
 

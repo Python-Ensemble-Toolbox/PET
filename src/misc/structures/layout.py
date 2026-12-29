@@ -25,10 +25,13 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from misc.sampling import gen_real
+from misc.sampling import gen_real, random_stream
 from misc.structures.structures import PETDataFrame
 
 __all__ = ["DataLayout", "LayoutRow", "StateLayout"]
+
+#: What the prior of a field may take from another state variable, by naming it in place of a number.
+LINKABLE = ("variance", "corr_length", "aniso", "angle")
 
 
 def is_missing(cell) -> bool:
@@ -136,10 +139,52 @@ class DataLayout:
         return PETDataFrame.from_pandas(frame, name=name, is_ensemble=values.ndim == 2)
 
 
+def _named(info):
+    """The state variables that the prior description ``info`` names in place of numbers."""
+    return {entry for key in LINKABLE for entry in info.get(key, ()) if isinstance(entry, str)}
+
+
+def prior_links(prior_info) -> dict:
+    """The hyperparameters of each prior, ``{variable: {state variables it names}}``."""
+    links = {name: _named(info) for name, info in prior_info.items()}
+    for name, named in links.items():
+        for other in named:
+            if other not in prior_info:
+                raise ValueError(f"prior_{name} has {other!r} where a number or the name of a state variable belongs.")
+            if links[other] or np.size(prior_info[other].get("mean")) > 1:
+                raise ValueError(f"prior_{name} names {other!r}, which must be a single number with a prior of its own numbers.")
+    return links
+
+
+def prior_given(info, values) -> dict:
+    """The prior description ``info`` with the numbers ``values`` in place of the state variables it names."""
+    given = {key: [values[entry] if isinstance(entry, str) else entry for entry in info[key]]
+             for key in LINKABLE if key in info}
+    bad = {key: entries for key, entries in given.items() if key != "angle" and not np.all(np.asarray(entries) > 0)}
+    if bad:
+        raise ValueError(f"A prior needs positive numbers, not {bad}: give the hyperparameter `limits` above zero.")
+    return {**info, **given}
+
+
+def _draw_prior(info, ne, rng):
+    """``ne`` draws of one variable from its prior."""
+    if "values" in info:
+        weights = np.ravel(info.get("weights", np.ones(np.size(info["values"]))))
+        return rng.choice(np.ravel(info["values"]), size=(1, ne), p=weights / weights.sum())
+    limits = info.get("limits")
+    if limits is not None and "variance" not in info:
+        ends = _gen_real_limits(limits, 0)
+        return rng.uniform(ends["lower"], ends["upper"], size=(1, ne))
+    return np.vstack([gen_real(mean, cov, ne, rng=rng, limits=None if limits is None else _gen_real_limits(limits, z))
+                      for z, (mean, cov) in enumerate(prior_layers(info))])
+
+
 def prior_layers(info):
     """Yield the mean and (co)variance used to draw each independent PET layer."""
     from geostat.decomp import Cholesky
 
+    if _named(info):
+        raise ValueError(f"A prior that names the state variable(s) {sorted(_named(info))} needs the scheme `inla`.")
     mean, var = info['mean'], info['variance']
     nx, ny, nz = info.get('nx', 0), info.get('ny', 0), info.get('nz', 0)
     gridded = bool(nx or ny)
@@ -229,7 +274,11 @@ class StateLayout:
             Per variable: ``mean``, ``variance`` (per layer), the grid size
             ``nx``/``ny``/``nz`` and, for fields, the covariance description.
             A variable without a grid is drawn as independent scalars, one per
-            entry of its ``mean``, each of the given variance.
+            entry of its ``mean``, each of the given variance. A number with
+            ``limits`` and no variance is uniform between them, and one with
+            ``values`` takes one of these, with the probabilities ``weights``.
+            Where the covariance description names another variable, each
+            member's own draw of that variable is used.
         ne : int
             Number of members.
         rng : RandomState-like, optional
@@ -237,25 +286,18 @@ class StateLayout:
         save : bool, optional
             Write the prior to ``prior_ensemble.npz`` (default True).
         """
-        enX, idX = None, {}
-        for name, info in prior_info.items():
-            field = None
-            for z, (meanz, cov) in enumerate(prior_layers(info)):
-                if info.get('limits', None) is None:
-                    fieldz = gen_real(meanz, cov, ne, rng=rng)
-                else:
-                    fieldz = gen_real(meanz, cov, ne, rng=rng, limits=_gen_real_limits(info['limits'], z))
-                field = fieldz if field is None else np.vstack((field, fieldz))
-
-            if enX is None:
-                enX = field
-                idX[name] = (0, field.shape[0])
+        rng = random_stream() if rng is None else rng
+        links, drawn = prior_links(prior_info), {}
+        named = set().union(*links.values())
+        for name in sorted(prior_info, key=lambda name: name not in named):  # what others need first
+            info = prior_info[name]
+            if links[name]:
+                drawn[name] = np.hstack([
+                    _draw_prior(prior_given(info, {other: drawn[other][0, n] for other in links[name]}), 1, rng)
+                    for n in range(ne)])
             else:
-                start = enX.shape[0]
-                enX = np.vstack((enX, field))
-                idX[name] = (start, start + field.shape[0])
-
-        layout = cls(idX)
+                drawn[name] = _draw_prior(info, ne, rng)
+        enX, layout = cls.from_dict({name: drawn[name] for name in prior_info})
         if save:
             np.savez('prior_ensemble.npz', **layout.to_dict(enX))
         return enX, layout
