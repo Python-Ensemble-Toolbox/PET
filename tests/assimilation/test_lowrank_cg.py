@@ -227,6 +227,10 @@ def test_the_mode_does_not_depend_on_the_unit_of_the_state():
     assert result.success and "limits" not in result.message
 
 
+def test_a_result_can_be_printed():
+    assert "Gradient norm" in repr(build().run_assimilation())
+
+
 def test_reorthogonalization_is_on_unless_switched_off_and_the_mode_is_the_same():
     default, plain = build(), build(cg_reorthogonalize=False)
     assert default.cg_reorthogonalize and not plain.cg_reorthogonalize
