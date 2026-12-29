@@ -189,6 +189,11 @@ class AssimilationResult(OptimizeResult):
         Final and initial mean data misfit.
     """
 
+    def __repr__(self):
+        # scipy cannot print an empty dict, such as the `why_stop` of a run that met no criterion of its own
+        filled = {key: value for key, value in self.items() if not isinstance(value, dict) or value}
+        return repr(OptimizeResult(filled))
+
 
 def restart_options(keys_da) -> dict:
     """The checkpoint settings of a config's ``[dataassim]`` block, as scheme options.

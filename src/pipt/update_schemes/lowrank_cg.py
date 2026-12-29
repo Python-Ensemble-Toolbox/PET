@@ -184,7 +184,8 @@ class LowRankCG(LowRankGN):
         gradient = self._gradient(centre)
         # A state held at a limit that the gradient pushes it against stays there: the step,
         # and the gradient that measures convergence, are those of the other states.
-        free = (self._bounded(self.centre - gradient) != self.centre) | (gradient == 0)
+        limit = self._bounded(np.where(gradient > 0, -np.inf, np.inf))  # on the side the step goes to
+        free = (self.centre != limit) | (gradient == 0)
 
         def precondition(r):
             return free * apply_cov(self.prior_blocks, free * r)
