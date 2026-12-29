@@ -238,6 +238,9 @@ class AssimilationScheme(AnalysisBindingMixin, RestartMixin, ABC):
     #: overrides it with its per-level ensemble.
     ENSEMBLE_CLASS = AssimilationEnsemble
 
+    #: Whether a ``['cd', file]`` may give a datum a variance of zero or infinity.
+    TAKES_ANY_VARIANCE = False
+
     @classmethod
     def build_ensemble(cls, keys_da, keys_en, sim, ensemble=None):
         """The collaborator to run on: ``ensemble`` if given, else a fresh ``ENSEMBLE_CLASS``.
@@ -275,6 +278,9 @@ class AssimilationScheme(AnalysisBindingMixin, RestartMixin, ABC):
         """
         self.ensemble = ensemble
         self.options = options
+        cov = getattr(ensemble, "cov_data", None)
+        if np.ndim(cov) == 2 and not self.TAKES_ANY_VARIANCE and np.isin(np.diag(cov), (0, np.inf)).any():
+            raise ValueError("Only the scheme `inla` takes a ['cd', file] with a variance of zero or infinity.")
 
         # Core iteration controls.
         self.iteration = 0
@@ -531,7 +537,7 @@ class AssimilationScheme(AnalysisBindingMixin, RestartMixin, ABC):
             "Iteration"   : f"{0 if prior_run else self.iteration + 1}",
             "Status"      : "Success" if (prior_run or success) else "Failed",
             "Data Misfit" : self.data_misfit_mean,
-            "Change (%)"  : "" if prior_run else
+            "Change (%)"  : "" if prior_run or not self.prev_data_misfit_mean else
                             100 * (self.data_misfit_mean / self.prev_data_misfit_mean - 1),
         }
         info.update(self.log_columns(prior_run=prior_run))

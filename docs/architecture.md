@@ -50,7 +50,7 @@ Registration is one line: `register_scheme(name, analysis, cls)` in
 iterative family shares `IterativeEnRML`, where LM-EnRML and GN-EnRML differ
 only in ten small hooks around their control parameter.
 
-`LowRankGN` (`lowrankgn`) is the one scheme that does not update an ensemble. It
+`LowRankGN` (`lowrankgn`) does not update an ensemble. It
 moves a single point to the posterior mode in physical coordinates. For the
 noise-whitened Jacobian rows A, it applies the prior covariance B to form
 W = B Aᵀ and solves in data space using AW. A damping retry reuses A, W, AW
@@ -84,6 +84,22 @@ until the Armijo condition holds. States held at a limit by the gradient are
 left out of the solve. Because a CG solve asks for many products at one state,
 the MiniRes wrapper keeps the simulation and the linearization of the last
 state it was asked about, which `run_vjp` and `run_jvp` share.
+
+`INLA` (`inla`) does not update an ensemble either, and is no iteration: its one
+`update_step` integrates. It has two parts, and neither knows the inside of the
+other. The outer part picks points of the hyperparameters, all listed `values` or
+draws from the prior and from a Student t about the posterior mode, and weights
+them. The inner part, `_moments`, gives for a point the mean and covariance of the
+data under the prior of the fields. Everything else follows from these two: the
+likelihood of the point, the marginals of the data, and the draws of the fields,
+which are prior draws moved onto the data. The moments come from the simulator
+(`run_moments`), or from a Levenberg-Marquardt fit whose linearisation stands in for
+the simulator. The fields are standard normal numbers behind the factors of
+`laplace_prior`, which `LowRankGN` uses too. `misc.structures.layout` knows which
+priors name which hyperparameters (`prior_links`) and fills in their numbers
+(`prior_given`), for the prior ensemble and for the scheme alike. A hyperparameter
+that a prior names stays in the state and is withheld from the simulator
+(`BaseEnsemble.prior_only`).
 
 ## Analyses
 

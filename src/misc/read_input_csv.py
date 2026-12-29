@@ -167,7 +167,8 @@ class DataReader:
     def _read_covariance(self, var_df, nd):
         """The covariance of the ``nd`` data if the variance cells are ``['cd', file]``, else ``None``.
 
-        Its rows are those of the data vector, ref :class:`misc.structures.DataLayout`.
+        Its rows are those of the data vector, ref :class:`misc.structures.DataLayout`. A row may stand apart from
+        the others with a variance of zero or infinity, as for a datum of its own; few schemes take such data.
         """
         cells = [self._parse_cell(cell) for cell in var_df.to_numpy().ravel()]
         cells = [cell for cell in cells if isinstance(cell, (list, tuple)) and cell]
@@ -184,10 +185,14 @@ class DataReader:
             cov = npzfile[npzfile.files[0]]
         if cov.shape != (nd, nd):
             raise ValueError(f"{file} holds an array of shape {cov.shape}; the covariance of the {nd} observed values has shape {(nd, nd)}.")
-        if not np.allclose(cov, cov.T, atol=1e-8 * np.abs(cov).max()):
+        apart = np.isin(np.diag(cov), (0, np.inf))
+        rest = cov[np.ix_(~apart, ~apart)]
+        if np.any((cov != np.diag(np.diag(cov)))[apart[:, None] | apart]):
+            raise ValueError(f"The covariance in {file} has a datum of variance zero or infinity that goes together with others.")
+        if not np.allclose(rest, rest.T, atol=1e-8 * np.abs(rest).max(initial=0)):
             raise ValueError(f"The covariance in {file} must be finite and symmetric.")
         try:
-            np.linalg.cholesky(cov)
+            np.linalg.cholesky(rest)
         except np.linalg.LinAlgError as error:
             raise ValueError(f"The covariance in {file} is not positive definite.") from error
         return cov

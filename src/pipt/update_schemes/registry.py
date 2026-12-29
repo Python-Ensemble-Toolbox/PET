@@ -45,6 +45,7 @@ from pipt.update_schemes.enkf import EnKF
 from pipt.update_schemes.enrml import GNEnRML, LMEnRML, co_lm_enrml, gn_enrml
 from pipt.update_schemes.es import ES
 from pipt.update_schemes.esmda import ESMDA
+from pipt.update_schemes.inla import INLA
 from pipt.update_schemes.lowrank_cg import LowRankCG
 from pipt.update_schemes.lowrank_gn import LowRankGN
 from pipt.update_schemes.svgd import SVGD
@@ -84,6 +85,8 @@ SPECIAL_SCHEMES: dict[tuple[str, str], type] = {
     ("lowrankgn", "laplace"): LowRankGN,
     # The same, its step from conjugate gradients on Hessian actions instead of rows of the Jacobian.
     ("lowrankcg", "laplace"): LowRankCG,
+    # Integrates over a few hyperparameters numerically, and over the fields given them as a Gaussian.
+    ("inla", "laplace"): INLA,
     # Stein variational gradient descent on the simulator's weighted adjoint.
     ("svgd", "adjoint"): SVGD,
 }

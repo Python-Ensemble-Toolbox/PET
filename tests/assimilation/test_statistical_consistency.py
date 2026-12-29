@@ -80,8 +80,11 @@ DEVIATIONS = {
     "presumably its regularised estimators",
     ("lowrankgn", "laplace"): "Exact for the prior it fits to the ensemble (test_lowrank_gn), but that fit, "
     "graphite-maps' as for EnIF, is regularised: 0.5 sd off the mean in 10D at 100 members",
-    ("lowrankcg", "laplace"): "Exact for the prior it shares with lowrankgn (test_lowrank_cg), whose fit to the "
-    "ensemble is regularised: 0.5 sd off the mean in 10D at 100 members, as for that scheme",
+    **{
+        (scheme, "laplace"): f"Exact for the prior it shares with lowrankgn ({test}), whose fit to the "
+        "ensemble is regularised: 0.5 sd off the mean in 10D at 100 members, as for that scheme"
+        for scheme, test in (("lowrankcg", "test_lowrank_cg"), ("inla", "test_inla"))
+    },
 }
 
 #: Deviations about the size of the tolerance: non-strict, so a change in the noise does not fail them.
@@ -106,7 +109,7 @@ class Linear:
         return [{"value": np.array([y])} for y in self.G @ state["x"]]
 
     def run_vjp(self, state, weights):
-        """The weighted adjoint, `W^T G`, that `lowrankgn` asks for."""
+        """The weighted adjoint, `W^T G`, that `lowrankgn` and `inla` ask for."""
         return {"x": np.stack(list(weights["value"])).T @ self.G}
 
     def run_jvp(self, state, directions):
@@ -168,6 +171,7 @@ def assimilate(scheme, analysis, P, seed):
         "iteration": {"max_iter": 20, "energy": 1.0},
         "enif": {"parameter_graphs": {"x": networkx.complete_graph(nx)}},
         "laplace": {"parameter_graphs": {"x": networkx.complete_graph(nx)}},
+        "inla": {"hyper": []},
     }
     keys_en = {
         "ne": NE, "state": ["x"], "importstate": "prior.npz", "seed": seed, "disable_tqdm": True,

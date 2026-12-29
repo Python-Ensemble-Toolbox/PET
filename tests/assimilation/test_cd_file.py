@@ -115,8 +115,10 @@ def test_max_min_scaling_leaves_the_run_as_it_is():
     (cd_cells(), np.eye(6), {}, r"\(6, 6\).*5 observed"),
     (cd_cells(), 1e-6 * np.linalg.cholesky(CD), {}, "symmetric"),
     (cd_cells(), np.ones((5, 5)), {}, "positive definite"),
+    (cd_cells(), CD - np.diag([1.0, 0, 0, 0, 0]), {}, "variance zero"),
+    (cd_cells(), np.diag([0.0, 1, 1, 1, 1]), {}, "Only the scheme `inla`"),
     (cd_cells(), CD, {"emp_cov": True}, "emp_cov"),
-], ids=["variances in some cells", "two files", "a row for the empty cell", "a factor", "singular", "emp_cov"])
+], ids=["variances in some cells", "two files", "a row for the empty cell", "a factor", "singular", "without error but correlated", "without error", "emp_cov"])
 def test_what_cannot_be_the_covariance_of_the_data_is_refused(cells, matrix, options, match):
     write_variances(cells)
     np.savez("cov.npz", matrix)
