@@ -306,7 +306,7 @@ forecast and random stream.
 | --- | --- |
 | `mean` | A number, a list per cell, or a `.npz` holding the mean field. |
 | `var` (or `variance`) | Variance per layer. |
-| `range` (or `corr_length`), `aniso`, `angle`, `vario` | Correlation length, anisotropy, angle and variogram type (`sph`, `exp`, `gau`) of a field prior. |
+| `range` (or `corr_length`), `aniso`, `angle`, `vario` | Variogram of a field prior: the shorter range in cells, the ratio of the longer to it, the direction of the longer in degrees clockwise from the first axis of the grid, and the type (`sph`, `exp`, `gau`). |
 | `grid` | `[nx, ny, nz]`; scalars are `[1, 1, 1]`. |
 | `limits` | `[lower, upper]` the realisations and every update are clipped to. |
 
