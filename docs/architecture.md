@@ -104,7 +104,8 @@ Everything the analyses see is a matrix in one fixed row order:
   once from the observed frame -- label-major, then data type, empty cells
   skipped. The ensemble exposes `obs_vector` and `obs_variance` built from it.
   `cov_data` is the full data covariance in the same order when the config gives
-  one, and the variances otherwise.
+  one or an error ensemble (`emp_cov`) from which it can be inverted, and the
+  variances otherwise.
 - `PredictedData`: the `(nd, ne)` forecast filled directly from each member's
   simulator output through the layout, scaled as the observations were, with
   compressed vintages reduced on the way in. `pred_data.matrix` is what the

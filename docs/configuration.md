@@ -22,7 +22,7 @@ Flags accept `true`/`false`, `yes`/`no` and the Python booleans. A key marked
 | `scheme` | Algorithm: `esmda`, `es`, `enkf`, `lmenrml`, `gnenrml`, `lowrankgn`, `lowrankcg`, `svgd`. `pipt.available_schemes()` lists every `(scheme, analysis)` pair. | required |
 | `analysis` | Analysis flavour the scheme runs: `approx`, `full`, `subspace` (ensemble Kalman schemes); `subspace2` (ES-MDA, LM-EnRML, GN-EnRML); `margis` (GN-EnRML); `enif` (ES-MDA, see the `[dataassim.enif]` block below); `laplace` (`lowrankgn` and `lowrankcg`); `adjoint` (`svgd` only). `subspace2` solves for the ensemble transform directly and uses the analytic data covariance, so it reads neither `energy` nor `iteration.energy`. | `approx` |
 | `energy` | Truncation energy of the SVD in ES-MDA, ES and EnKF; a fraction, or a percentage when greater than 1. The iterative schemes read `iteration.energy`. | `0.98` |
-| `emp_cov` | The variance file holds an ensemble of observation errors; the analyses use that empirical covariance. Flag. | off |
+| `emp_cov` | The variance file holds an ensemble of observation errors, a row of `ne` values per datum, about zero or about the data. The schemes use its covariance, which takes more members than data. With fewer, ES, EnKF and the iterative schemes with `approx` or `subspace` use the members themselves, and the others refuse the file. Flag. | off |
 
 ### Observed data
 
@@ -179,7 +179,7 @@ with `log_permx` also accepted for a state named `permx` **if that state
 already holds log-permeability**. Name matching does not convert units or
 apply a chain rule. For a state holding permeability itself, return its
 permeability derivative.
-Observations are not perturbed. Compressed data and `emp_cov` are not supported.
+Observations are not perturbed. Compressed data are not supported, nor `emp_cov` with fewer members than data.
 
 The prior term of the gradient, `C_x⁻¹(μ − x)`, uses the mean and covariance of
 a large sample of the prior, `prior_cov_samples` realisations that are never
