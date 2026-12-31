@@ -327,18 +327,22 @@ def test_a_fit_that_ends_where_it_began_with_its_data_unmet_fails_unless_another
     np.testing.assert_allclose(result.log_evidence, norm.logpdf(1.0, 0.0, 0.1), atol=1e-12)
 
 
-def test_fits_from_several_starts_sum_over_the_modes_that_they_find():
-    scheme, result = run(Even(1.0), *EVEN, {"hyper": [], "starts": 3, "tolerance": 1e-13})
+@pytest.mark.parametrize("mean", [0.0, 0.5])
+def test_fits_from_several_starts_sum_over_the_modes_that_they_find(mean):
+    """The fit from the mean stalls between the modes, or finds the one above zero alone."""
+    data, variance, _ = EVEN
+    scheme, result = run(Even(1.0), data, variance, {"x": {"mean": [mean], "var": 1.0}},
+                         {"hyper": [], "starts": 3, "tolerance": 1e-13})
     assert result.success, result.message
-    one = fitted(Even(1.0), 0.0, np.eye(1), *EVEN[:2], start=1.0)
-    np.testing.assert_allclose(result.log_evidence, one + np.log(2), atol=1e-7)
-    integrated, _ = quad(lambda x: norm.pdf(1.0, x * x, 0.1) * norm.pdf(x), -8, 8, points=[-1, 1])
+    logs = [fitted(Even(1.0), mean, np.eye(1), data, variance, start=side - mean) for side in (-1.0, 1.0)]
+    np.testing.assert_allclose(result.log_evidence, logsumexp(logs), atol=1e-7)
+    integrated, _ = quad(lambda x: norm.pdf(1.0, x * x, 0.1) * norm.pdf(x, mean), -8, 8, points=[-1, 1])
     assert abs(result.log_evidence - np.log(integrated)) < 0.01
 
-    # Half of the members are about each mode, where the square is 1 less what the prior takes
+    # The members are about the modes by their shares of the evidence
     x = scheme.enX[0]
-    assert abs(np.sum(x > 0) - NE / 2) <= 1
-    np.testing.assert_allclose(np.abs(x).mean(), np.sqrt(0.995), atol=4 * 0.05 / np.sqrt(NE))
+    assert abs(np.sum(x > 0) - NE * np.exp(logs[1] - logsumexp(logs))) <= 1
+    np.testing.assert_allclose(np.abs(x).mean(), 1.0, atol=0.015)
     np.testing.assert_allclose(np.abs(x).std(), 0.05, rtol=0.15)
 
 

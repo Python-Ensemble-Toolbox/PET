@@ -196,8 +196,10 @@ predicted only.
 
 A fit starts at the mean of the fields and finds one mode. If the fields have more than one given the hyperparameters, as
 an input whose square is measured, the others are lost to the evidence and to the members. `starts` gives every point
-fits from other places as well. Its evidence is then the sum over the modes that they end at, and its members come from
-these modes by their shares of it. Where the data are flat in the fields at their mean, the fit from there takes no step.
+fits from other places as well, in pairs on opposite sides of the mean. Its evidence is then the sum over the modes that
+they end at, and its members come from these modes by their shares of it. The modes that are summed are those that were
+found: nothing tells whether the starts were enough. Where the data are flat in the fields at their mean, the fit from
+there takes no step.
 It cannot tell fields that say nothing of the data from a start between two modes. If its data are unmet as well, further
 off than their errors allow once in a thousand times, it counts against the run, unless another fit ends at the same place.
 
@@ -208,7 +210,7 @@ off than their errors allow once in a thousand times, it counts against the run,
 | `draws` | States drawn for each member at the end if some data weigh them. | `4` |
 | `tolerance` | A fit ends when the next Gauss-Newton step expects to lower the objective by less than this. The log evidence of its point is less exact than that, since its determinant moves with the end of the fit. | `0.001` |
 | `max_iter` | Largest number of iterations of a fit. | `40` |
-| `starts` | Fits of each point, an odd number: the first from the mean of the fields, the others from draws of their prior, each with its opposite. Every point costs that many times as much. | `1` |
+| `starts` | Fits of each point, an odd number: the first from the mean of the fields, the others in pairs on opposite sides of it. Their directions are drawn. The first pair is as far out as a draw of the prior of the fields, by its root mean square, and each further pair one standard deviation more. Every point costs that many times as much. | `1` |
 | `step` | Finite-difference step of the search for the mode, in prior standard deviations. | `0.01` |
 
 The result holds the points and their `weights`, the `log_evidence` of the data with its error, the `effective_size` (how

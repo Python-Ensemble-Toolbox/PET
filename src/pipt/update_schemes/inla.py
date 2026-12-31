@@ -131,8 +131,10 @@ class INLA(AssimilationScheme):
         A fit ends when the next Gauss-Newton step expects to lower the objective by less than ``tolerance``
         (default 0.001), or after ``max_iter`` iterations (default 40).
     ``starts``
-        Fits of each point, an odd number (default 1): the first from the mean of the fields, the others from draws
-        of their prior, each with its opposite. The same draws serve every point.
+        Fits of each point, an odd number (default 1): the first from the mean of the fields, the others in pairs
+        on opposite sides of it. Their directions are drawn. The first pair is as far out as a draw of the prior of
+        the fields, by its root mean square, and each further pair one standard deviation more. The same starts
+        serve every point.
 
     The prior of the fields takes the options of ``laplace``, whose ``posterior_samples`` sets the number of
     members at the end. Without ``run_moments`` every point costs a fit, with one backward sweep per datum in
@@ -178,7 +180,7 @@ class INLA(AssimilationScheme):
             if type(value) is not int or value < least:
                 raise ValueError(f"`{option}` must be a whole number, {least} or more.")
         if starts % 2 == 0:
-            raise ValueError("`starts` must be odd: the mean of the fields, and draws of their prior in pairs.")
+            raise ValueError("`starts` must be odd: the mean of the fields, and pairs on opposite sides of it.")
         self.lam = 0.0  # read by QA/QC
         self.message, self._converged = "", False
         for name in self.RESULTS:
@@ -186,8 +188,10 @@ class INLA(AssimilationScheme):
 
         self._split_state(options.get("hyper"), laplace, "importstate" in ensemble.keys_en)
         self._read_errors()
+        # Where the fits start, whitened: no pair so near the mean that it finds what the mean finds
         draws = self.ensemble.rng.randn(starts // 2, len(self.mean))
-        self.starts = np.vstack([np.zeros(len(self.mean)), draws, -draws])  # of the fits, whitened
+        draws *= ((np.sqrt(len(self.mean)) + np.arange(len(draws))) / np.linalg.norm(draws, axis=1))[:, None]
+        self.starts = np.vstack([np.zeros(len(self.mean)), draws, -draws])
         self.ensemble.prior_enX = self.enX.copy()
 
     def _split_state(self, hyper, laplace, imported):
