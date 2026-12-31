@@ -504,7 +504,21 @@ class INLA(AssimilationScheme):
         found = minimize(objective, start, jac=True, method="BFGS", options={"gtol": 1e-2})
         # No wider than the prior, which adds one to the curvature
         values, axes = np.linalg.eigh(found.hess_inv)
-        return found.x, (axes * np.clip(values, 1e-12, 1.0)) @ axes.T
+        scale = (axes * np.clip(values, 1e-12, 1.0)) @ axes.T
+        # BFGS has the curvature along its steps alone, and a second difference is too narrow at a kink: so the scale
+        # along each axis is that of the fall one standard deviation of the proposal away, where it is less.
+        # shortcut: the axes alone, a ridge that the search did not walk stays unseen; measure pairs if such points are worth little
+        for _ in range(2):
+            precision = np.linalg.inv(scale)
+            reach = 1 / np.sqrt(np.diag(precision))
+            u = found.x + np.vstack([np.diag(reach), -np.diag(reach)])
+            logs = log_evidences(self._evaluate(self._theta(u))) - 0.5 * np.sum(u**2, axis=1)
+            fall = -found.fun - np.maximum(logs[:size], logs[size:])
+            curvature = np.where(np.isfinite(fall), np.clip(2 * fall / reach**2, 1.0, None), np.diag(precision))
+            ratio = np.sqrt(curvature / np.diag(precision))
+            values, axes = np.linalg.eigh(precision * np.outer(ratio, ratio))
+            scale = (axes / np.clip(values, 1.0, 1e12)) @ axes.T
+        return found.x, scale
 
     # ------------------------------------------------------------------
     # The scheme contract

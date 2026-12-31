@@ -203,6 +203,44 @@ def test_hyperparameters_of_the_simulator_with_data_without_error(together, apar
     np.testing.assert_allclose(scheme.pred_data.matrix[6].std(), sd[6], rtol=0.15)
 
 
+class Shifted(Simulator):
+    """Every datum is ``shape`` of the one hyperparameter plus a row of ``H0`` times the field."""
+
+    names = ("shift", "xi")
+
+    def __init__(self, nd, shape):
+        super().__init__(nd)
+        self.shape = shape
+
+    def predict(self, state):
+        return self.shape(state["shift"]) + H0 @ state["xi"]
+
+    def jacobian(self, state):
+        return H0
+
+    def run_moments(self, states, weights):
+        order = np.stack(list(weights["value"]))
+        for state in states:
+            yield order.T @ np.full(7, self.shape(state["shift"][0])), order.T @ H0 @ H0.T @ order
+
+
+@pytest.mark.parametrize("shape, data, variance, share", [
+    (lambda shift: shift, SOURCE_DATA, 0.01, 0.8),  # the best of the prior draws is at the mode: the search takes no step
+    (lambda shift: abs(shift - 0.3), np.full(7, -1.0), 0.25, 0.6),  # a mode at a kink
+])
+def test_the_points_about_the_mode_of_one_hyperparameter_are_worth_most_of_their_number(shape, data, variance, share):
+    points, variance = 4000, np.full(7, variance)
+    prior = {"shift": {"mean": [0.0], "var": 1.0}, "xi": {"mean": [0.0] * 12, "var": 1.0}}
+    _, result = run(Shifted(7, shape), data, variance, prior, {"hyper": "shift", "points": points})
+    u = np.linspace(-6, 6, 4001)
+    log_evidence = reference([(np.full(7, shape(shift)), H0 @ H0.T) for shift in u],
+                             -0.5 * u**2 - 0.5 * np.log(2 * np.pi) + np.log(u[1] - u[0]), data, variance)[0]
+
+    assert result.success, result.message
+    assert abs(result.log_evidence - log_evidence) < 4 * result.log_evidence_error < 0.05
+    assert result.effective_size > share * points
+
+
 class Repeated(Faulted):
     """The third datum is the first a second time."""
 
