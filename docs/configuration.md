@@ -194,6 +194,13 @@ meets exactly. `run_moments` may give a datum an infinite variance, as one that 
 weighs the states drawn from the others. With fits or without, a datum whose *error* has an infinite variance is
 predicted only.
 
+A fit starts at the mean of the fields and finds one mode. If the fields have more than one given the hyperparameters, as
+an input whose square is measured, the others are lost to the evidence and to the members. `starts` gives every point
+fits from other places as well. Its evidence is then the sum over the modes that they end at, and its members come from
+these modes by their shares of it. Where the data are flat in the fields at their mean, the fit from there takes no step.
+It cannot tell fields that say nothing of the data from a start between two modes. If its data are unmet as well, further
+off than their errors allow once in a thousand times, it counts against the run, unless another fit ends at the same place.
+
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `hyper` | Names of the hyperparameters that the simulator takes. `[]` for a model without any; may be left out if a prior names one. | required otherwise |
@@ -201,12 +208,14 @@ predicted only.
 | `draws` | States drawn for each member at the end if some data weigh them. | `4` |
 | `tolerance` | A fit ends when the next Gauss-Newton step expects to lower the objective by less than this. The log evidence of its point is less exact than that, since its determinant moves with the end of the fit. | `0.001` |
 | `max_iter` | Largest number of iterations of a fit. | `40` |
+| `starts` | Fits of each point, an odd number: the first from the mean of the fields, the others from draws of their prior, each with its opposite. Every point costs that many times as much. | `1` |
 | `step` | Finite-difference step of the search for the mode, in prior standard deviations. | `0.01` |
 
 The result holds the points and their `weights`, the `log_evidence` of the data with its error, the `effective_size` (how
 many independent draws the points are worth), and per datum the `marginals`: mean, standard deviation, and the share of
 the variance that comes from the hyperparameters, without drawing a field. `success` is false, and the message says why,
-if the points are worth less than the number of members, or if fits with more than 1 % of the weight ended early. The
+if the points are worth less than the number of members, or if fits with more than 1 % of the weight ended early or
+where they began with their data unmet. The
 log evidence compares models that see the same data with the same errors. Its error is estimated from the weights, and
 too small where few points carry most of the weight.
 

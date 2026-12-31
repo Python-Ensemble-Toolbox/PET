@@ -9,7 +9,7 @@ from p_tqdm import p_imap
 from scipy.linalg import cho_factor, cho_solve, lapack, solve_triangular
 from scipy.optimize import minimize
 from scipy.special import logsumexp, ndtr
-from scipy.stats import multivariate_t
+from scipy.stats import chi2, multivariate_t
 
 from misc.structures import PredictedData
 from misc.structures.layout import StateLayout, _gen_real_limits, prior_given, prior_links
@@ -29,6 +29,12 @@ DAMPING, DAMPING_FACTOR, DAMPING_BOUNDS = 1.0, 10.0, (1e-4, 1e8)
 #: Share of its prior variance that the data before it must leave a datum without error, for it to enter the solve.
 PIVOT = 1e-10
 
+#: Fits ended at one mode if they are closer than this, in standard deviations of the fields given the data.
+APART = 1.0
+
+#: The data of a fit are unmet if data with their errors are as far off less often than this.
+UNMET = 1e-3
+
 
 @dataclass
 class Fit:
@@ -37,8 +43,10 @@ class Fit:
     log_evidence: float
     mean: np.ndarray  # (nd,) of every datum given those observed
     variance: np.ndarray  # (nd,) likewise
-    mode: np.ndarray | None  # (n,) whitened fields where a fit linearised the simulator
-    decrement: float  # what another Gauss-Newton step of that fit expects to gain
+    modes: np.ndarray | None  # (k, n) whitened fields where the fits linearised the simulator
+    shares: np.ndarray  # (k,) of the evidence, one for each mode
+    decrements: np.ndarray  # (k,) what another Gauss-Newton step of each fit expects to gain
+    stalled: np.ndarray  # (k,) whether the fits that ended there took no step, with their data unmet
 
 
 class INLA(AssimilationScheme):
@@ -62,6 +70,12 @@ class INLA(AssimilationScheme):
     met exactly where the simulator offers ``run_moments``. There it may give a datum an infinite variance, as one
     that is not linear in the fields. The draws are then made without that datum, and weighted by how well each
     predicts it.
+
+    A fit starts at the mean of the fields. Where the data are flat in the fields there, it takes no step, and it
+    cannot tell fields that say nothing of the data from a start between two modes, as that of :math:`x^2` at
+    zero. If the data are unmet as well, the fit has failed. With ``starts`` a point gets fits from other places
+    too: its evidence is the sum over the modes that they end at, and its members come from these modes by their
+    shares of it. A fit that took no step then stands if another ended at the same place.
 
     The integral over :math:`\theta` is a sum over points. Hyperparameters whose priors list ``values`` are
     enumerated. Otherwise the points are drawn: a tenth from the prior, the others from a Student t about the
@@ -116,6 +130,9 @@ class INLA(AssimilationScheme):
     ``tolerance``, ``max_iter``
         A fit ends when the next Gauss-Newton step expects to lower the objective by less than ``tolerance``
         (default 0.001), or after ``max_iter`` iterations (default 40).
+    ``starts``
+        Fits of each point, an odd number (default 1): the first from the mean of the fields, the others from draws
+        of their prior, each with its opposite. The same draws serve every point.
 
     The prior of the fields takes the options of ``laplace``, whose ``posterior_samples`` sets the number of
     members at the end. Without ``run_moments`` every point costs a fit, with one backward sweep per datum in
@@ -153,12 +170,15 @@ class INLA(AssimilationScheme):
         self.step = options.get("step", 1e-2)
         self.tolerance = options.get("tolerance", 1e-3)
         self.max_iter = options.get("max_iter", 40)
+        starts = options.get("starts", 1)
         laplace = self.keys_da.get("laplace", {})
         self.posterior_samples = laplace.get("posterior_samples", self.ne)
-        for option, value, least in (("points", self.count, 2), ("draws", self.draws, 1),
+        for option, value, least in (("points", self.count, 2), ("draws", self.draws, 1), ("starts", starts, 1),
                                      ("posterior_samples", self.posterior_samples, 1)):
             if type(value) is not int or value < least:
                 raise ValueError(f"`{option}` must be a whole number, {least} or more.")
+        if starts % 2 == 0:
+            raise ValueError("`starts` must be odd: the mean of the fields, and draws of their prior in pairs.")
         self.lam = 0.0  # read by QA/QC
         self.message, self._converged = "", False
         for name in self.RESULTS:
@@ -166,6 +186,8 @@ class INLA(AssimilationScheme):
 
         self._split_state(options.get("hyper"), laplace, "importstate" in ensemble.keys_en)
         self._read_errors()
+        draws = self.ensemble.rng.randn(starts // 2, len(self.mean))
+        self.starts = np.vstack([np.zeros(len(self.mean)), draws, -draws])  # of the fits, whitened
         self.ensemble.prior_enX = self.enX.copy()
 
     def _split_state(self, hyper, laplace, imported):
@@ -337,16 +359,33 @@ class INLA(AssimilationScheme):
         return mean, cov
 
     def _fit(self, theta, index=0):
-        """The mode of the fields given ``theta``, by Levenberg-Marquardt from their mean, and the data about it."""
+        """The modes of the fields given ``theta`` that the fits from the starts end at, and the data about each."""
         try:
             blocks = self._field_prior(theta)
         except ValueError:  # no covariance has these hyperparameters
             return None
+        ends = [self._descend(theta, blocks, self.starts[0], index)]
+        if ends[0] is None:
+            return None
+        ends += filter(None, (self._descend(theta, blocks, start, index) for start in self.starts[1:]))
+        modes = []  # the best of the fits that ended at each
+        for _, A, moments in sorted(ends, key=lambda end: end[0]):
+            for B, best in modes:
+                step = moments[2] - best[2]
+                if step @ step + np.sum((B @ step)**2) < APART**2:
+                    best[4] &= moments[4]  # a fit that came there from elsewhere shows that it is a mode
+                    break
+            else:
+                modes.append((A, moments))
+        return [moments for _, moments in modes]
 
+    def _descend(self, theta, blocks, z, index):
+        """Levenberg-Marquardt on the whitened fields from ``z``: the cost and the whitened Jacobian at its end, and the
+        moments of the data about it with the end, what is left to gain and whether it stalled; ``None`` if ``z`` fails."""
         def whitened(values):
             return solve_triangular(self.error_root, values[self.solved], lower=True)
 
-        z, damping = np.zeros(len(self.mean)), DAMPING
+        damping = DAMPING
         state = self._states(theta, blocks, z)
         predicted = self._simulate(state, index)
         if predicted is None:
@@ -373,7 +412,8 @@ class INLA(AssimilationScheme):
                 break
             z, state, predicted = trial, trial_state, trial_predicted
             damping = max(damping / DAMPING_FACTOR, DAMPING_BOUNDS[0])
-        return predicted - jacobian @ z, jacobian @ jacobian.T, z, decrement
+        stalled = iteration == 0 and decrement < self.tolerance and chi2.sf(2 * cost - z @ z, len(self.solved)) < UNMET
+        return cost, A, [predicted - jacobian @ z, jacobian @ jacobian.T, z, decrement, stalled]
 
     def _evaluate(self, thetas):
         """A :class:`Fit` for each row of ``thetas``, or ``None`` where the hyperparameters are not possible."""
@@ -384,7 +424,7 @@ class INLA(AssimilationScheme):
                 if self.solved is None:
                     self._choose_rows(theta, *moments)
                 try:
-                    fit = self._condition(*moments)
+                    fit = self._condition(*moments) if self.linear else summed([self._condition(*m) for m in moments])
                 except ValueError:  # data without error that coincide here, or moments that are not finite
                     pass
                 else:
@@ -392,7 +432,7 @@ class INLA(AssimilationScheme):
             fits.append(fit)
         return fits
 
-    def _condition(self, mean, cov, mode=None, decrement=0.0):
+    def _condition(self, mean, cov, mode=None, decrement=0.0, stalled=False):
         """The :class:`Fit` for data with this mean and covariance under the prior of the fields."""
         rows = self.solved
         factor = np.linalg.cholesky(cov[np.ix_(rows, rows)] + self.solved_error)
@@ -400,7 +440,7 @@ class INLA(AssimilationScheme):
         gain = solve_triangular(factor, cov[rows], lower=True)
         log_evidence = -0.5 * half @ half - np.sum(np.log(np.diag(factor))) - 0.5 * len(rows) * np.log(2 * np.pi)
         return Fit(log_evidence, mean + gain.T @ half, np.maximum(np.diag(cov) - np.sum(gain**2, axis=0), 0.0),
-                   mode, decrement)
+                   None if mode is None else mode[None], np.ones(1), np.array([decrement]), np.array([stalled]))
 
     # ------------------------------------------------------------------
     # Data without error
@@ -544,7 +584,7 @@ class INLA(AssimilationScheme):
 
         used = np.flatnonzero(self.weights)
         self.marginals = self._mixture(self.weights[used], [fits[i] for i in used])
-        why_stop = self._judge(np.array([fits[i].decrement for i in used]), self.weights[used], count)
+        why_stop = self._judge([fits[i] for i in used], self.weights[used], count)
         return StepReport(accepted=True, state=states, misfit=self.score(), why_stop=why_stop)
 
     def _mixture(self, weights, fits):
@@ -568,14 +608,19 @@ class INLA(AssimilationScheme):
         return rng.permutation(np.minimum(np.searchsorted(np.cumsum(weights), positions, side="right"), last))
 
     def _draw_states(self, thetas, fits, chosen):
-        """A state for each of the points ``chosen``."""
-        rng, points = self.ensemble.rng, np.unique(chosen)
-        groups = [np.flatnonzero(chosen == point) for point in points]
+        """A state for each of the points ``chosen``, about the modes of its fit by their shares."""
+        rng, points, modes, groups = self.ensemble.rng, [], [], []
+        for point in np.unique(chosen):
+            members, shares = np.flatnonzero(chosen == point), fits[point].shares
+            which = self._resample(shares, len(members)) if len(shares) > 1 else np.zeros(len(members), dtype=int)
+            for mode in np.unique(which):
+                points.append(point)
+                modes.append(None if fits[point].modes is None else fits[point].modes[mode])
+                groups.append(members[which == mode])
         z = (rng.randn(len(self.mean), len(group)) for group in groups)
         errors = (rng.randn(len(self.solved), len(group)) for group in groups)
         # shortcut: a linear simulator runs one draw after another, twice; let it run in parallel if that takes long
-        drawn = (map if self.linear else self._each)(
-            self._sample, thetas[points], [fits[point] for point in points], z, errors)
+        drawn = (map if self.linear else self._each)(self._sample, thetas[points], modes, z, errors)
         states = np.empty((len(self.enX), len(chosen)))
         for group, some in zip(groups, drawn, strict=True):
             states[:, group] = some
@@ -600,10 +645,13 @@ class INLA(AssimilationScheme):
         self.effective_size, self.log_evidence_error = worth(weights if self.enumerated else self.weights)
         return self._resample(weights, self.posterior_samples)
 
-    def _sample(self, theta, fit, z, error, index=0):
-        """States given ``theta`` and the data: the free draws ``z`` of the fields, moved onto the data with their ``error``."""
+    def _sample(self, theta, mode, z, error, index=0):
+        """States given ``theta`` and the data: the free draws ``z`` of the fields, moved onto the data with their ``error``.
+
+        The data are those of ``run_moments``, or are linearised about the ``mode`` of a fit.
+        """
         blocks = self._field_prior(theta)
-        if fit.mode is None:
+        if mode is None:
             mean, cov = next(iter(self._moments(theta[None])))
             state = self._states(theta, blocks, np.zeros(len(self.mean)))
 
@@ -616,9 +664,9 @@ class INLA(AssimilationScheme):
             def pull(weights):
                 return self._pull(state, blocks, weights)
         else:
-            state = self._states(theta, blocks, fit.mode)
+            state = self._states(theta, blocks, mode)
             jacobian = self._pull(state, blocks, np.eye(self.data_layout.nd)).T
-            mean, cov = self._simulate(state, index) - jacobian @ fit.mode, jacobian @ jacobian.T
+            mean, cov = self._simulate(state, index) - jacobian @ mode, jacobian @ jacobian.T
 
             def predict(z):
                 return mean[:, None] + jacobian @ z
@@ -644,11 +692,14 @@ class INLA(AssimilationScheme):
                 raise RuntimeError(f"A member misses {self._name(rows[worst])}, which has no error, by {off[worst]:.3g}: "
                                    f"the simulator is not linear in the fields.")
 
-    def _judge(self, decrements, weights, count):
+    def _judge(self, fits, weights, count):
         """Set the message and whether the run succeeded; returns what speaks against it."""
-        loose = weights @ (decrements >= self.tolerance)
+        shares = np.concatenate([weight * fit.shares for weight, fit in zip(weights, fits, strict=True)])
+        decrements = np.concatenate([fit.decrements for fit in fits])
+        loose, stalled = shares @ (decrements >= self.tolerance), shares @ np.concatenate([fit.stalled for fit in fits])
         sampled = not self.enumerated or (self.apart & self.uncertain).any()
-        why = {"few_points": sampled and self.effective_size < count, "unfinished_fits": bool(loose > 0.01)}
+        why = {"few_points": sampled and self.effective_size < count, "unfinished_fits": bool(loose > 0.01),
+               "stalled_fits": bool(stalled > 0.01)}
         self._converged = not any(why.values())
         self.message = (f"{len(self.weights)} points worth {self.effective_size:.0f}, "
                         f"log evidence {self.log_evidence:.3f} ± {self.log_evidence_error:.3f}")
@@ -657,6 +708,9 @@ class INLA(AssimilationScheme):
         if why["unfinished_fits"]:
             self.message += (f"; {100 * loose:.0f} % of the weight is on fits that ended with up to "
                              f"{decrements.max():.2g} to gain, `tolerance` is {self.tolerance:g}")
+        if why["stalled_fits"]:
+            self.message += (f"; {100 * stalled:.0f} % of the weight is on fits that ended where they began with their "
+                             f"data unmet, so give more `starts`")
         return why
 
     def check_convergence(self) -> bool:
@@ -680,6 +734,20 @@ class INLA(AssimilationScheme):
 def log_evidences(fits):
     """The log evidence of each fit, minus infinity where there is none."""
     return np.array([-np.inf if fit is None else fit.log_evidence for fit in fits])
+
+
+def summed(fits):
+    """One :class:`Fit` for those about the modes of the fields at one point: its evidence is the sum of theirs."""
+    if len(fits) == 1:
+        return fits[0]
+    logs, means = log_evidences(fits), np.array([fit.mean for fit in fits])
+    total = logsumexp(logs)
+    shares = np.exp(logs - total)
+    mean = shares @ means
+    variance = shares @ (np.array([fit.variance for fit in fits]) + (means - mean)**2)
+    modes, decrements, stalled = (np.concatenate([getattr(fit, name) for fit in fits])
+                                  for name in ("modes", "decrements", "stalled"))
+    return Fit(float(total), mean, variance, modes, shares, decrements, stalled)
 
 
 def worth(weights):

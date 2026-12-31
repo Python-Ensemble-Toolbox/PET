@@ -3,8 +3,10 @@
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.integrate import quad
 from scipy.optimize import minimize
 from scipy.special import logsumexp, ndtr
+from scipy.stats import norm
 
 from misc.structures import PETDataFrame
 from pipt import INLA
@@ -249,8 +251,8 @@ class Curved(Linear):
         return 0.3 * np.cosh(0.3 * G @ state["x"])[:, None] * G
 
 
-def fitted(sim, mean, root, data, variance):
-    """The log evidence of a field with this mean and root of its covariance, about the mode that BFGS finds."""
+def fitted(sim, mean, root, data, variance, start=0.0):
+    """The log evidence of a field with this mean and root of its covariance, about the mode that BFGS finds from ``start``."""
     seen, sd = np.isfinite(variance), np.sqrt(variance[np.isfinite(variance)])
 
     def whitened(z):
@@ -261,7 +263,7 @@ def fitted(sim, mean, root, data, variance):
         residual, A = whitened(z)
         return 0.5 * (residual @ residual + z @ z), z + A.T @ residual
 
-    found = minimize(objective, np.zeros(len(root)), jac=True, method="BFGS", options={"gtol": 1e-9})
+    found = minimize(objective, np.full(len(root), start), jac=True, method="BFGS", options={"gtol": 1e-9})
     _, A = whitened(found.x)
     return -found.fun - 0.5 * np.linalg.slogdet(2 * np.pi * (np.eye(len(sd)) + A @ A.T))[1] - np.sum(np.log(sd))
 
@@ -296,6 +298,50 @@ def test_a_fit_does_not_end_where_a_short_step_gains_little():
     np.testing.assert_allclose(result.log_evidence, fitted(Overshot(2), 1.0, np.eye(1), data, variance), atol=0.01)
 
 
+class Even(Simulator):
+    """``scale`` times the square of the input: flat at zero, where a fit starts, and the same on both sides of it."""
+
+    def __init__(self, scale):
+        super().__init__(1)
+        self.scale = scale
+
+    def predict(self, state):
+        return self.scale * state["x"]**2
+
+    def jacobian(self, state):
+        return 2 * self.scale * state["x"][None]
+
+
+EVEN = np.ones(1), np.array([0.01]), {"x": {"mean": [0.0], "var": 1.0}}
+
+
+def test_a_fit_that_ends_where_it_began_with_its_data_unmet_fails_unless_another_ends_there():
+    for scale in (1.0, 0.0):
+        _, result = run(Even(scale), *EVEN, {"hyper": []})
+        assert not result.success
+        assert "100 % of the weight is on fits that ended where they began with their data unmet" in result.message
+
+    # The input says nothing of the datum, so every fit ends at its mean
+    _, result = run(Even(0.0), *EVEN, {"hyper": [], "starts": 3})
+    assert result.success, result.message
+    np.testing.assert_allclose(result.log_evidence, norm.logpdf(1.0, 0.0, 0.1), atol=1e-12)
+
+
+def test_fits_from_several_starts_sum_over_the_modes_that_they_find():
+    scheme, result = run(Even(1.0), *EVEN, {"hyper": [], "starts": 3, "tolerance": 1e-13})
+    assert result.success, result.message
+    one = fitted(Even(1.0), 0.0, np.eye(1), *EVEN[:2], start=1.0)
+    np.testing.assert_allclose(result.log_evidence, one + np.log(2), atol=1e-7)
+    integrated, _ = quad(lambda x: norm.pdf(1.0, x * x, 0.1) * norm.pdf(x), -8, 8, points=[-1, 1])
+    assert abs(result.log_evidence - np.log(integrated)) < 0.01
+
+    # Half of the members are about each mode, where the square is 1 less what the prior takes
+    x = scheme.enX[0]
+    assert abs(np.sum(x > 0) - NE / 2) <= 1
+    np.testing.assert_allclose(np.abs(x).mean(), np.sqrt(0.995), atol=4 * 0.05 / np.sqrt(NE))
+    np.testing.assert_allclose(np.abs(x).std(), 0.05, rtol=0.15)
+
+
 def test_without_hyperparameters_it_is_one_fit():
     _, result = run(Linear(8), FIELD_DATA, FIELD_VARIANCE, {"x": {**FIELD, "angle": 0.0}}, {"hyper": []})
     log_evidence, *_ = reference([(G.sum(axis=1), G @ covariance(0.0) @ G.T)], np.zeros(1), FIELD_DATA, FIELD_VARIANCE)
@@ -321,6 +367,7 @@ LINKED = {"a": {"limits": [0.0, 90.0]}, "x": {**FIELD, "angle": "a"}}
     (LINKED, None, {}, {"laplace": {"max_dense_size": 20}}, "`max_dense_size` cells"),
     (LINKED, None, {}, {"scale_data": True}, "does not support"),
     (LINKED, None, {"points": 1}, {}, "`points` must be a whole number"),
+    (LINKED, None, {"starts": 2}, {}, "`starts` must be odd"),
 ])
 def test_what_it_cannot_honour_is_refused(priors, variance, inla, extra, match):
     with pytest.raises((ValueError, KeyError, NotImplementedError), match=match):
