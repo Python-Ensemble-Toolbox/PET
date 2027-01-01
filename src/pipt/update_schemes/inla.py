@@ -66,8 +66,9 @@ class INLA(AssimilationScheme):
     The integral over :math:`\theta` is a sum over points. Hyperparameters whose priors list ``values`` are
     enumerated. Otherwise the points are drawn: a tenth from the prior, the others from a Student t about the
     mode of :math:`p(\theta \mid d)`, and each is weighted by posterior over proposal, so the search for the
-    mode decides how many draws the points are worth and not what they converge to. The ensemble takes its
-    members from the points by weight.
+    mode decides how many draws the points are worth and not what they converge to. It starts at the best of
+    other draws from the prior, a tenth as many as the points. The ensemble takes its members from the points
+    by weight.
 
     This is INLA [1]_ with importance sampling for the hyperparameters [2]_, and for data that are linear in
     the fields it is the exact sampler of [3]_.
@@ -472,17 +473,17 @@ class INLA(AssimilationScheme):
         """Points from the prior and about the mode, the log of prior over proposal and number, and their fits."""
         rng, size = self.ensemble.rng, len(self.hyper_rows)
         first = max(round(DEFENSIVE * self.count), 1)
-        u = rng.randn(first, size)
-        fits = self._evaluate(self._theta(u))
-        logs = log_evidences(fits) - 0.5 * np.sum(u**2, axis=1)
+        # These draws choose the proposal, so they are not summed as well: the sum would miss the modes that they missed
+        trial = rng.randn(first, size)
+        logs = log_evidences(self._evaluate(self._theta(trial))) - 0.5 * np.sum(trial**2, axis=1)
         if not np.isfinite(logs).any():
             raise ValueError(f"None of {first} prior draws of the hyperparameters is possible; more `points` may find one.")
-        centre, scale = self._mode(u[np.argmax(logs)])
+        centre, scale = self._mode(trial[np.argmax(logs)])
 
         steps = rng.randn(self.count - first, size) @ np.linalg.cholesky(scale).T
         steps *= np.sqrt(DEGREES / np.sum(rng.randn(len(steps), DEGREES)**2, axis=1))[:, None]
-        u = np.vstack([u, centre + steps])
-        fits += self._evaluate(self._theta(u[first:]))
+        u = np.vstack([rng.randn(first, size), centre + steps])
+        fits = self._evaluate(self._theta(u))
         normal = -0.5 * np.sum(u**2, axis=1) - 0.5 * size * np.log(2 * np.pi)
         student = multivariate_t(centre, scale, df=DEGREES).logpdf(u)
         share = first / len(u)
@@ -525,7 +526,7 @@ class INLA(AssimilationScheme):
         thetas, logs, fits = self._enumerate() if self.enumerated else self._draw_points()
         logs = logs + log_evidences(fits)
         if not np.isfinite(logs).any():
-            raise ValueError("None of the listed hyperparameters is possible.")
+            raise ValueError("None of the points of the hyperparameters is possible.")
         self.points = self.hyper_layout.to_dict(thetas.T)
         self.log_evidence = float(logsumexp(logs))
         self.weights = np.exp(logs - self.log_evidence)

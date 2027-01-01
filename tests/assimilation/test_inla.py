@@ -238,6 +238,35 @@ def test_moments_of_another_model_are_refused():
         run(Faulted(7), SOURCE_DATA, SOURCE_VARIANCE, prior, {"hyper": "fault"})
 
 
+class Squared(Simulator):
+    """The square of a hyperparameter is measured, which has two modes then. The proposal is about one of them."""
+
+    names = ("h", "x")
+
+    def predict(self, state):
+        return state["h"]**2 + 0.1 * state["x"]
+
+    def jacobian(self, state):
+        return 0.1 * np.eye(1)
+
+    def run_moments(self, states, weights):
+        return ((state["h"]**2, 0.01 * np.eye(1)) for state in states)
+
+
+def test_the_evidence_is_right_on_average_where_the_proposal_is_about_one_of_two_modes():
+    data, variance = np.array([1.0]), np.array([0.01])
+    priors = {"h": {"mean": 0.0, "var": 1.0}, "x": {"mean": [0.0], "var": 1.0}}
+    scheme, _ = run(Squared(1), data, variance, priors, {"hyper": "h", "points": 100}, laplace={"posterior_samples": 1})
+    h = np.linspace(-5, 5, 2001)
+    log_evidence, *_ = reference([(u**2 * np.ones(1), 0.01 * np.eye(1)) for u in h],
+                                 -0.5 * h**2 - logsumexp(-0.5 * h**2), data, variance)
+    found = []
+    for _ in range(300):
+        scheme.update_step()
+        found.append(np.exp(scheme.log_evidence - log_evidence))
+    assert abs(np.mean(found) - 1) < 4 * np.std(found) / np.sqrt(len(found)) < 0.2
+
+
 # ----------------------------------------------------------------------
 # A simulator that is not linear in the field: a fit for each point
 # ----------------------------------------------------------------------
