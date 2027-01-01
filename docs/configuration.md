@@ -206,7 +206,7 @@ off than their errors allow once in a thousand times, it counts against the run,
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `hyper` | Names of the hyperparameters that the simulator takes. `[]` for a model without any; may be left out if a prior names one. | required otherwise |
-| `points` | Number of points drawn. | `1000` |
+| `points` | Number of points drawn. The search for the mode takes a tenth as many draws from the prior before them, which are not among the points. | `1000` |
 | `draws` | States drawn for each member at the end if some data weigh them. | `4` |
 | `tolerance` | A fit ends when the next Gauss-Newton step expects to lower the objective by less than this. The log evidence of its point is less exact than that, since its determinant moves with the end of the fit. | `0.001` |
 | `max_iter` | Largest number of iterations of a fit. | `40` |
