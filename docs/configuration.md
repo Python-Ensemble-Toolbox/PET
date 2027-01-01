@@ -19,17 +19,17 @@ Flags accept `true`/`false`, `yes`/`no` and the Python booleans. A key marked
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `scheme` | Algorithm: `esmda`, `es`, `enkf`, `lmenrml`, `gnenrml`, `lowrankgn`, `lowrankcg`, `svgd`. `pipt.available_schemes()` lists every `(scheme, analysis)` pair. | required |
-| `analysis` | Analysis flavour the scheme runs: `approx`, `full`, `subspace` (ensemble Kalman schemes); `subspace2` (ES-MDA, LM-EnRML, GN-EnRML); `margis` (GN-EnRML); `enif` (ES-MDA, see the `[dataassim.enif]` block below); `laplace` (`lowrankgn` and `lowrankcg`); `adjoint` (`svgd` only). `subspace2` solves for the ensemble transform directly and uses the analytic data covariance, so it reads neither `energy` nor `iteration.energy`. | `approx` |
+| `scheme` | Algorithm: `esmda`, `es`, `enkf`, `lmenrml`, `gnenrml`, `lowrankgn`, `lowrankcg`, `inla`, `svgd`. `pipt.available_schemes()` lists every `(scheme, analysis)` pair. | required |
+| `analysis` | Analysis flavour the scheme runs: `approx`, `full`, `subspace` (ensemble Kalman schemes); `subspace2` (ES-MDA, LM-EnRML, GN-EnRML); `margis` (GN-EnRML); `enif` (ES-MDA, see the `[dataassim.enif]` block below); `laplace` (`lowrankgn`, `lowrankcg` and `inla`); `adjoint` (`svgd` only). `subspace2` solves for the ensemble transform directly and uses the analytic data covariance, so it reads neither `energy` nor `iteration.energy`. | `approx` |
 | `energy` | Truncation energy of the SVD in ES-MDA, ES and EnKF; a fraction, or a percentage when greater than 1. The iterative schemes read `iteration.energy`. | `0.98` |
-| `emp_cov` | The variance file holds an ensemble of observation errors; the analyses use that empirical covariance. Flag. | off |
+| `emp_cov` | The variance file holds an ensemble of observation errors, a row of `ne` values per datum, about zero or about the data. The schemes use its covariance, which takes more members than data. With fewer, ES, EnKF and the iterative schemes with `approx` or `subspace` use the members themselves, and the others refuse the file. Flag. | off |
 
 ### Observed data
 
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `data` | Observations: a `.csv`, `.pkl` or `.npz` file with one row per report label and one column per data type. A cell may name a `.npz` file holding a vector (seismic). `truedata` is the older spelling. | required |
-| `datavar` | Variance file on the same geometry. Each cell is `['abs', v]`, `['rel', percent]`, `['emp', ensemble]` or `['cd', covariance.npz]`. `var` is the older spelling. | required |
+| `datavar` | Variance file on the same geometry. Each cell is `['abs', v]`, `['rel', percent]` or `['emp', ensemble]`; for correlated errors, every cell is `['cd', covariance.npz]` (see below). `var` is the older spelling. | required |
 | `obsname` | Name of the report-label index (times, dates, steps). Not needed when `data` is a dict carrying `index_name`. | required |
 | `datatype` | Data types to assimilate. Normally given in the simulator section and copied here. | from the data file |
 | `assimindex`, `truedataindex` | Derived from the data file at load time; a value written here is replaced. | derived |
@@ -37,6 +37,22 @@ Flags accept `true`/`false`, `yes`/`no` and the Python booleans. A key marked
 | `scale` | `[types, factor]`: multiply the predictions of the named data types by `factor`. | none |
 | `remove_outliers` | Replace members whose normalised misfit is more than four standard deviations from the mean after every forecast. *Presence.* | off |
 | `actnum` | `.npz` with an `actnum` mask, used by the iterative schemes and QA/QC to map a field back to the grid. | none |
+
+### Correlated observation errors: `['cd', covariance.npz]`
+
+Correlated observation errors need a full data covariance. Save it in an `.npz` file and name that file in
+every cell of the variance file. The first array in it is the matrix: symmetric, positive definite and in the
+units of the data (`scale_data` rescales it with them).
+
+The matrix has one row and one column per observed value, in the order of the data file: label by label and,
+within a label, data type by data type in the order of the columns. An empty cell has no row, and a cell with a
+vector has one row for each of its values. For the types `WOPR` and `WBHP` at the labels `10` and `20`, with no
+`WBHP` at `10`, the rows are `WOPR` at `10`, `WOPR` at `20` and `WBHP` at `20`. A datum may have a variance of zero
+or infinity if it goes together with no other; only `inla` takes such data.
+
+The perturbed observations, the updates and the data misfit use the whole matrix, in every scheme; QA/QC and
+`remove_outliers` use its diagonal. The `margis` analysis gives each data type its own error scale and refuses errors
+that are correlated between types. A full covariance cannot be combined with `emp_cov`.
 
 ### Iteration (`lmenrml`, `gnenrml`): the `[dataassim.iteration]` block
 
@@ -93,7 +109,7 @@ and `posterior_samples = 100`, PET forecasts eight prior members, one centre per
 trial, and 100 posterior members. Increasing only `posterior_samples` does not
 change the data basis or MAP estimate.
 
-All Gauss–Newton variants choose the prior in the following order:
+`lowrankgn`, `lowrankcg` and `inla` (for its fields) choose the prior in the following order:
 
 1. **Supplied sparse precision.** `precision = "Q.npz"` factors the joint precision in PET state-row order,
    including correlations between variables. Alternatively, `precision = { permx = "Qk.npz" }` supplies a
@@ -145,6 +161,70 @@ solver for K and uses transpose solves for nonsymmetric operators. For every pri
 step uses the same AW solve. Storage for W is one state-length vector per Jacobian row:
 `max_rank` bounds this for the projected variant; full Jacobian uses one per observation.
 
+### Hierarchical models: `inla` and the `[dataassim.inla]` block
+
+`scheme = "inla"`, `analysis = "laplace"` is for a state of two levels: a few *hyperparameters*, and *fields* that are
+Gaussian once these are known. It integrates over the hyperparameters numerically and over the fields as a Gaussian,
+so the ensemble has the uncertainty of both. A hyperparameter is a state variable, a number or a vector, that
+
+- the prior of a field names in the place of a number, such as the angle or the range of its variogram, or
+- the simulator takes, such as the position and the throw of a fault. List these in `hyper`.
+
+```toml
+[dataassim]
+scheme = "inla"
+analysis = "laplace"
+
+[ensemble]
+state = ["direction", "permx"]
+prior_direction = { values = [0, 45, 90, 135] }
+prior_permx = { vario = "exp", mean = "mean.npz", var = 1.0, range = 8, aniso = 3, angle = "direction", grid = [50, 40, 1] }
+```
+
+The simulator gets a hyperparameter only if it is no part of a prior. Hyperparameters that all have `values` are
+enumerated, and each combination has the weight that its prior and the data give it. If none has, points are drawn, from
+the prior and about the posterior mode, and weighted. An angle comes round again, so `values` suit it better than
+`limits`, whose ends are not the same point to the search for the mode.
+
+What the simulator needs is `run_vjp`. Then every point costs a fit of the fields (Levenberg-Marquardt), and the data are
+linearised about its end, which is exact if they are linear in the fields. If they are, and the priors of the fields name
+no hyperparameter, `run_moments` of the simulator replaces the fits (see `ensemble.protocols.ForwardSimulator`).
+Thousands of points are then affordable, and the scheme takes **data without error** (variance `0`), which every member
+meets exactly. `run_moments` may give a datum an infinite variance, as one that is not linear in the fields: that datum
+weighs the states drawn from the others. With fits or without, a datum whose *error* has an infinite variance is
+predicted only.
+
+A fit starts at the mean of the fields and finds one mode. If the fields have more than one given the hyperparameters, as
+an input whose square is measured, the others are lost to the evidence and to the members. `starts` gives every point
+fits from other places as well, in pairs on opposite sides of the mean. Its evidence is then the sum over the modes that
+they end at, and its members come from these modes by their shares of it. The modes that are summed are those that were
+found: nothing tells whether the starts were enough. Where the data are flat in the fields at their mean, the fit from
+there takes no step.
+It cannot tell fields that say nothing of the data from a start between two modes. If its data are unmet as well, further
+off than their errors allow once in a thousand times, it counts against the run, unless another fit ends at the same place.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `hyper` | Names of the hyperparameters that the simulator takes. `[]` for a model without any; may be left out if a prior names one. | required otherwise |
+| `points` | Number of points drawn. The search for the mode takes a tenth as many draws from the prior before them, which are not among the points. | `1000` |
+| `draws` | States drawn for each member at the end if some data weigh them. | `4` |
+| `tolerance` | A fit ends when the next Gauss-Newton step expects to lower the objective by less than this. The log evidence of its point is less exact than that, since its determinant moves with the end of the fit. | `0.001` |
+| `max_iter` | Largest number of iterations of a fit. | `40` |
+| `starts` | Fits of each point, an odd number: the first from the mean of the fields, the others in pairs on opposite sides of it. Their directions are drawn. The first pair is as far out as a draw of the prior of the fields, by its root mean square, and each further pair one standard deviation more. Every point costs that many times as much. | `1` |
+| `step` | Finite-difference step of the search for the mode, in prior standard deviations. | `0.01` |
+
+The result holds the points and their `weights`, the `log_evidence` of the data with its error, the `effective_size` (how
+many independent draws the points are worth), and per datum the `marginals`: mean, standard deviation, and the share of
+the variance that comes from the hyperparameters, without drawing a field. `success` is false, and the message says why,
+if the points are worth less than the number of members, or if fits with more than 1 % of the weight ended early or
+where they began with their data unmet. The
+log evidence compares models that see the same data with the same errors. Its error is estimated from the weights, and
+too small where few points carry most of the weight.
+
+The prior of the fields and `posterior_samples` are options of `[dataassim.laplace]`, above. A field whose prior names a
+hyperparameter is drawn by PET, not imported, and has at most `max_dense_size` cells. `limits` on a field are refused, as
+are the options that `lowrankgn` refuses. The errors of the data are given and cannot be hyperparameters.
+
 ### ES-MDA: the `[dataassim.mda]` block
 
 | Key | Meaning | Default |
@@ -164,7 +244,7 @@ with `log_permx` also accepted for a state named `permx` **if that state
 already holds log-permeability**. Name matching does not convert units or
 apply a chain rule. For a state holding permeability itself, return its
 permeability derivative.
-Observations are not perturbed. Compressed data and `emp_cov` are not supported.
+Observations are not perturbed. Compressed data are not supported, nor `emp_cov` with fewer members than data.
 
 The prior term of the gradient, `C_x⁻¹(μ − x)`, uses the mean and covariance of
 a large sample of the prior, `prior_cov_samples` realisations that are never
@@ -290,9 +370,15 @@ forecast and random stream.
 | --- | --- |
 | `mean` | A number, a list per cell, or a `.npz` holding the mean field. |
 | `var` (or `variance`) | Variance per layer. |
-| `range` (or `corr_length`), `aniso`, `angle`, `vario` | Correlation length, anisotropy, angle and variogram type (`sph`, `exp`, `gau`) of a field prior. |
+| `range` (or `corr_length`), `aniso`, `angle`, `vario` | Variogram of a field prior: the shorter range in cells, the ratio of the longer to it, the direction of the longer in degrees clockwise from the first axis of the grid, and the type (`sph`, `exp`, `gau`). |
 | `grid` | `[nx, ny, nz]`; scalars are `[1, 1, 1]`. |
-| `limits` | `[lower, upper]` the realisations and every update are clipped to. |
+| `limits` | `[lower, upper]` the realisations and every update are clipped to. A number with `limits` and no `var` is uniform between them. |
+| `values`, `weights` | For a number that takes one of these `values`, with probabilities in proportion to `weights` (default: equal). |
+
+`var`, `range`, `aniso` and `angle` may name another state variable in the place of a number (`angle = "direction"`).
+Each member of the prior is then drawn with its own draw of that variable. The scheme `inla` is made for such priors.
+ES, EnKF, ES-MDA and the EnRML schemes run with them if every `var` is a number, but learn next to nothing about the
+named variable, since its covariance with the data is about zero. The other schemes refuse them.
 
 ### popt additions
 

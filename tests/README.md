@@ -63,6 +63,17 @@ variance ratio, and the tolerances (0.2, and 0.85–1.2) leave a margin above th
 deviations are listed, with their reasons, in `DEVIATIONS` (strict xfails, so a fix shows up)
 and `EXCLUDED`.
 
+Errors that go together are checked without a tolerance for sampling: data with errors of covariance
+`L Lᵀ` must give the same members as `L⁻¹` times the data with independent errors of variance 1.
+
+#### Hierarchical models (vs. the posterior integrated on a grid)
+
+`test_inla.py`: small models that are linear in a field once one or two hyperparameters are known,
+so that the posterior is an integral over these alone, which the test does on a fine grid. The
+hyperparameters are the angle and the range of a field of 6 × 5 cells, or two numbers that the
+simulator takes. A simulator that is not linear in the field is compared with the modes that
+SciPy's BFGS finds.
+
 #### Linear 1D field
 
 `simulator.simple_models.lin_1d`: the state is a 1D field, 150 cells in a row, with a spherical
@@ -137,6 +148,9 @@ Further:
   (`test_subspace2.py`).
 - `co_lm_enrml` and `gn_enrml` are old names for LM-EnRML/`approx` and GN-EnRML/`subspace`, and must
   give exactly their numbers (`test_legacy_scheme_names.py`).
+- `lowrankgn`, `lowrankcg` and `inla` fit a prior to the 100 members in the linear sanity checks, which
+  costs them up to 0.5 sd with 10 unknowns. With a prior of known covariance they are checked against
+  the exact posterior in `test_lowrank_gn.py`, `test_lowrank_cg.py` and `test_inla.py`.
 - Localization: adaptive and distance-based localization are unit-tested
   (`test_autoadaloc.py`, `test_distance_loc.py`) and run end to end only in the MiniRes benchmark.
 

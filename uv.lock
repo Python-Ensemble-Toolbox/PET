@@ -467,7 +467,7 @@ wheels = [
 [[package]]
 name = "geostat"
 version = "0.0.1"
-source = { git = "https://github.com/Python-Ensemble-Toolbox/Geostatistics?rev=3f9f0c876815db140fae3404d322892190cb6728#3f9f0c876815db140fae3404d322892190cb6728" }
+source = { git = "https://github.com/Python-Ensemble-Toolbox/Geostatistics?rev=7d7c7f97fc660e0ab836ca59b78ffaf5b52d7eb1#7d7c7f97fc660e0ab836ca59b78ffaf5b52d7eb1" }
 dependencies = [
     { name = "numpy" },
     { name = "scipy" },
@@ -1486,7 +1486,7 @@ minires = [
 
 [package.metadata]
 requires-dist = [
-    { name = "geostat", git = "https://github.com/Python-Ensemble-Toolbox/Geostatistics?rev=3f9f0c876815db140fae3404d322892190cb6728" },
+    { name = "geostat", git = "https://github.com/Python-Ensemble-Toolbox/Geostatistics?rev=7d7c7f97fc660e0ab836ca59b78ffaf5b52d7eb1" },
     { name = "graphite-maps", specifier = ">=0.0.11,<0.1" },
     { name = "h5py" },
     { name = "matplotlib" },

@@ -110,6 +110,15 @@ class margIS_update(AnalysisBase):
     Thus, the prior is an invers chi2 distriubtuinm and after scaling the mean varians is 1.
     """
 
+    def __init__(self, scheme=None):
+        """Bind the scheme. Each data type has its own error scale, so errors that are correlated between types are refused."""
+        super().__init__(scheme)
+        cov = getattr(scheme, "cov_data", None)
+        if np.ndim(cov) == 2:
+            types = np.asarray(scheme.data_layout.row_datatypes())
+            if np.any(cov[types[:, None] != types]):
+                raise NotImplementedError("margis gives each data type its own error scale; it does not support errors that are correlated between data types.")
+
     def update(self, enX, enY, enE, **kwargs):
         """The margIES weight-space update (Stordal et al.), one regularisation term per data type; returns the analysis result the scheme applies."""
 

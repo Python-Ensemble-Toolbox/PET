@@ -175,7 +175,7 @@ class ESMDA(AssimilationScheme):
 
         # Get the perturbed observations and observation scaling
         self.vecObs = self.ensemble.obs_vector
-        self.enObs = self.ensemble.perturb_observations(self.vecObs)
+        self.enObs = self.ensemble.perturb_observations(self.vecObs, by_members=False)  # drawn anew at every step
         self.enObs_conv = deepcopy(self.enObs)
 
         # Get state scaling and svd of scaled prior

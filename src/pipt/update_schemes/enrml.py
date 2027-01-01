@@ -137,7 +137,8 @@ class IterativeEnRML(AssimilationScheme):
         # Get the perturbed observations and scaling
         self.data_random_state = cp.deepcopy(np.random.get_state())
         self.vecObs = self.ensemble.obs_vector
-        self.enObs = self.ensemble.perturb_observations(self.vecObs)
+        self.enObs = self.ensemble.perturb_observations(
+            self.vecObs, by_members=self.analysis_name in ("approx", "subspace"))
         self.ensemble._ext_scaling()
 
     # ------------------------------------------------------------------

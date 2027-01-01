@@ -480,3 +480,14 @@ class TestFromPriorInfo:
         as_dict = layout.to_dict(enX)
         np.testing.assert_allclose(as_dict["a"], 1.0, atol=1e-4)
         np.testing.assert_allclose(as_dict["b"], 2.0, atol=1e-4)
+
+    def test_each_member_of_the_prior_has_the_covariance_of_its_own_hyperparameters(self):
+        info = {"x": {"mean": [0.0] * 4, "variance": ["v"], "corr_length": ["r"], "aniso": [1.0], "angle": [0.0],
+                      "vario": ["exp"], "nx": 4, "ny": 1, "nz": 1},
+                "r": {"values": [1.0, 50.0]}, "v": {"limits": [1.0, 3.0]}}
+        enX, layout = StateLayout.from_prior_info(info, 4000, rng=np.random.RandomState(2), save=False)
+        x, r, v = (layout.to_dict(enX)[name] for name in "xrv")
+        assert layout.variables == ("x", "r", "v") and 1 <= v.min() < 1.01 and 2.99 < v.max() <= 3
+        np.testing.assert_allclose(np.corrcoef(x[:, r[0] == 1.0])[0, 1], np.exp(-3), atol=0.07)
+        np.testing.assert_allclose(np.corrcoef(x[:, r[0] == 50.0])[0, 1], np.exp(-3 / 50**1.9), atol=0.01)
+        np.testing.assert_allclose(np.mean(x[0]**2 / v[0]), 1.0, atol=0.1)

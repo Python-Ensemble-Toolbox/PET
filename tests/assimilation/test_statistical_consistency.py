@@ -80,8 +80,11 @@ DEVIATIONS = {
     "presumably its regularised estimators",
     ("lowrankgn", "laplace"): "Exact for the prior it fits to the ensemble (test_lowrank_gn), but that fit, "
     "graphite-maps' as for EnIF, is regularised: 0.5 sd off the mean in 10D at 100 members",
-    ("lowrankcg", "laplace"): "Exact for the prior it shares with lowrankgn (test_lowrank_cg), whose fit to the "
-    "ensemble is regularised: 0.5 sd off the mean in 10D at 100 members, as for that scheme",
+    **{
+        (scheme, "laplace"): f"Exact for the prior it shares with lowrankgn ({test}), whose fit to the "
+        "ensemble is regularised: 0.5 sd off the mean in 10D at 100 members, as for that scheme"
+        for scheme, test in (("lowrankcg", "test_lowrank_cg"), ("inla", "test_inla"))
+    },
 }
 
 #: Deviations about the size of the tolerance: non-strict, so a change in the noise does not fail them.
@@ -106,7 +109,7 @@ class Linear:
         return [{"value": np.array([y])} for y in self.G @ state["x"]]
 
     def run_vjp(self, state, weights):
-        """The weighted adjoint, `W^T G`, that `lowrankgn` asks for."""
+        """The weighted adjoint, `W^T G`, that `lowrankgn` and `inla` ask for."""
         return {"x": np.stack(list(weights["value"])).T @ self.G}
 
     def run_jvp(self, state, directions):
@@ -142,7 +145,9 @@ def exact_update(X, G, R, d):
 
 
 def assimilate(scheme, analysis, P, seed):
-    """The posterior ensemble, and the prior ensemble it started from."""
+    """The posterior ensemble, and the prior ensemble it started from.
+
+    The errors `R` are variances, a covariance if square, or an error ensemble if they are for `NE` members."""
     nx, nd = len(P["m"]), len(P["d"])
     # Through the Cholesky factor, not `multivariate_normal`, whose SVD makes the draw depend
     # on the platform's linear algebra library: the tolerances hold for these members.
@@ -151,18 +156,22 @@ def assimilate(scheme, analysis, P, seed):
     np.savez("prior.npz", x=prior)
     index = pd.Index(range(nd), name="index")
     PETDataFrame(pd.DataFrame({"value": P["d"]}, index=index)).to_pickle("data.pkl")
-    PETDataFrame(pd.DataFrame({"value": [["abs", r] for r in P["R"]]}, index=index)).to_pickle("var.pkl")
+    np.savez("cov.npz", P["R"])
+    kind = {(nd,): "abs", (nd, nd): "cd", (nd, NE): "emp"}[P["R"].shape]
+    errors = [[kind, "cov.npz" if kind == "cd" else r] for r in P["R"]]
+    PETDataFrame(pd.DataFrame({"value": errors}, index=index)).to_pickle("var.pkl")
 
     keys_da = {
         "scheme": scheme, "analysis": analysis, "obsname": "index", "datatype": ["value"],
         "truedataindex": list(range(nd)),
         # EnKF assimilates one datum at a time; the others, all at once.
         "assimindex": [[i] for i in range(nd)] if scheme == "enkf" else list(range(nd)),
-        "data": "data.pkl", "datavar": "var.pkl", "energy": 1.0,
+        "data": "data.pkl", "datavar": "var.pkl", "energy": 1.0, "emp_cov": kind == "emp",
         "mda": {"tot_assim_steps": 4, "inflation_param": [4, 4, 4, 4]},
         "iteration": {"max_iter": 20, "energy": 1.0},
         "enif": {"parameter_graphs": {"x": networkx.complete_graph(nx)}},
         "laplace": {"parameter_graphs": {"x": networkx.complete_graph(nx)}},
+        "inla": {"hyper": []},
     }
     keys_en = {
         "ne": NE, "state": ["x"], "importstate": "prior.npz", "seed": seed, "disable_tqdm": True,
@@ -208,6 +217,42 @@ def test_the_posterior_is_the_exact_one(scheme, analysis):
     misses = {nx: deviation(scheme, analysis, nx) for nx in DIMENSIONS}
     misses = {nx: miss for nx, miss in misses.items() if miss}
     assert not misses, "; ".join(f"{nx} unknowns: {miss}" for nx, miss in misses.items())
+
+
+@pytest.mark.parametrize("kind", ["covariance", "ensemble"])
+@pytest.mark.parametrize("scheme, analysis", COMBOS)
+def test_errors_that_go_together_are_those_of_whitened_data(scheme, analysis, kind):
+    """Data `d` with errors of covariance `L L^T` say what `L^-1 d` says with errors of the identity.
+
+    The random numbers are the same, so the members have to be as well, in every scheme that takes such errors.
+    An error ensemble may be given about zero or about the data."""
+    P = problem(10)
+    L = np.sqrt(P["R"])[:, None] * np.linalg.cholesky(0.8 ** np.abs(np.subtract.outer(range(4), range(4))))
+    whitened = {**P, "G": np.linalg.solve(L, P["G"]), "d": np.linalg.solve(L, P["d"]), "R": np.ones(4)}
+    correlated = {**P, "R": L @ L.T}
+    if kind == "ensemble":
+        whitened["R"] = np.random.default_rng(6).standard_normal((4, NE))
+        correlated["R"] = L @ (whitened["d"][:, None] + whitened["R"])
+        if analysis in ("laplace", "enif"):
+            with pytest.raises((NotImplementedError, ValueError), match="emp_cov"):
+                assimilate(scheme, analysis, correlated, 0)
+            return
+    posterior, prior = assimilate(scheme, analysis, correlated, 0)
+    np.testing.assert_allclose(posterior, assimilate(scheme, analysis, whitened, 0)[0], rtol=1e-6, atol=1e-6)
+    assert not np.allclose(posterior, prior)
+
+
+def test_errors_without_an_inverse_covariance_are_refused_where_it_is_needed():
+    """Two data with one error, which only an analysis that takes the errors as members can use, or a datum with none."""
+    P = problem(10)
+    P["R"] = np.random.default_rng(6).standard_normal((4, NE))
+    P["R"][1] = P["R"][0]
+    assert np.isfinite(assimilate("es", "approx", P, 0)[0]).all()
+    for errors in (P["R"][0], 0.0):
+        P["R"][1] = errors
+        for scheme, analysis in (("esmda", "approx"), ("lmenrml", "full")):
+            with pytest.raises(ValueError, match="more members than data"):
+                assimilate(scheme, analysis, P, 0)
 
 
 def test_every_combination_is_checked_or_excluded_for_a_reason():

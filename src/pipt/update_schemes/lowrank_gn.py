@@ -1,6 +1,7 @@
 """Low-rank Gauss-Newton, with a Laplace approximation of the posterior."""
 
 import numpy as np
+from scipy.linalg import solve_triangular
 
 import pipt.misc_tools.extract_tools as extract
 from pipt.ensembles.adjoint_weights import stack_vjps
@@ -148,6 +149,9 @@ class LowRankGN(AssimilationScheme):
         if invalid.any():
             cells = [(r.label, r.datatype) for r in self.data_layout.rows if invalid[r.rows].any()]
             raise ValueError(f"lowrankgn needs finite, positive observation variance at {cells}.")
+        cov = getattr(ensemble, "cov_data", None)
+        # The factor L of the data covariance L Lᵀ, or the standard deviations (nd,) of independent errors
+        self.noise_root = np.linalg.cholesky(cov) if np.ndim(cov) == 2 else np.sqrt(self.obs_variance)
         self.ensemble.enX = np.asarray(self.enX, dtype=float)
         if self.enX.shape[1] != self.ne:
             raise ValueError(f"Expected {self.ne} prior members, got {self.enX.shape[1]}")
@@ -175,14 +179,20 @@ class LowRankGN(AssimilationScheme):
         self.state_layout.clip(states, self.limits)
         return states
 
+    def _whiten(self, values, transpose=False):
+        """L⁻¹ ``values``, which leaves data with independent noise of unit variance; or L⁻ᵀ, for weights of such data."""
+        if self.noise_root.ndim == 1:
+            return (values.T / self.noise_root).T
+        return solve_triangular(self.noise_root, values, lower=True, trans=int(transpose), check_finite=False)
+
     def score(self, pred_data=None):
         """The centre's data misfit, against the observations as they are: nothing here perturbs them."""
         pred = self._as_matrix(self.pred_data if pred_data is None else pred_data)
-        return np.sum((pred[:, :1] - self.obs_vector[:, None]) ** 2 / self.obs_variance[:, None], axis=0)
+        return np.sum(self._whiten(pred[:, :1] - self.obs_vector[:, None]) ** 2, axis=0)
 
     def _misfit(self, pred):
         """The data misfit of the ``(nd,)`` prediction ``pred``."""
-        return np.sum((pred - self.obs_vector) ** 2 / self.obs_variance)
+        return np.sum(self._whiten(pred - self.obs_vector) ** 2)
 
     def _simulate(self, x):
         """The forecast of the single trial, or ``None`` if its simulation failed."""
@@ -191,18 +201,17 @@ class LowRankGN(AssimilationScheme):
 
     def _linearize(self):
         """Cache the covariance-weighted full gradient and data-space curvature for all damping trials."""
-        sd = np.sqrt(self.obs_variance)
-        residual = (self.centre_pred - self.obs_vector) / sd
+        residual = self._whiten(self.centre_pred - self.obs_vector)
         if self.full_jacobian:
             # One product per datum: the whole Jacobian, of which the gradient is a combination
-            weights = np.diag(1 / sd)
+            weights = np.eye(len(residual))
         else:
-            anomalies = (self.basis_pred - self.basis_pred.mean(axis=1, keepdims=True)) / sd[:, None]
+            anomalies = self._whiten(self.basis_pred - self.basis_pred.mean(axis=1, keepdims=True))
             basis = data_basis(anomalies, self.trunc_energy, self.max_rank)
             # One product for the gradient of the data misfit, then one per direction of the basis
-            weights = np.column_stack([residual, basis]) / sd[:, None]
+            weights = np.column_stack([residual, basis])
         centre = self.state_layout.member_dicts(self.centre)[0]
-        products = self.sim.run_vjp(centre, self.data_layout.to_frame(weights))
+        products = self.sim.run_vjp(centre, self.data_layout.to_frame(self._whiten(weights, transpose=True)))
         rows = stack_vjps(products, self.idX, weights.shape[1])
         weighted = apply_cov(self.prior_blocks, rows.T)
         if self.full_jacobian:

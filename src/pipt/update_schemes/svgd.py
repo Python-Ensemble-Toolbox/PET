@@ -348,7 +348,7 @@ class SVGD(AssimilationScheme):
         if cov_data is not None:
             return cov_data
         if np.ndim(self.obs_variance) != 1:
-            raise ValueError("SVGD needs the data variance itself, not an error ensemble ('emp_cov')")
+            raise ValueError("SVGD needs errors whose covariance can be inverted: 'emp_cov' takes more members than data")
         return self.obs_variance
 
     # ------------------------------------------------------------------
