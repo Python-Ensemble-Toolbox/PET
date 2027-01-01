@@ -10,7 +10,6 @@ Previously ``pipt.loop.ensemble.Ensemble``; that module has been removed.
 import os.path
 
 import numpy as np
-from scipy.linalg import cholesky
 from misc.sampling import gen_real
 from misc.structures import DataLayout
 from input_output.config import ConfigError, fatal_problems, normalize_dataassim, normalize_ensemble
@@ -176,6 +175,15 @@ class AssimilationEnsemble(ForecastMixin, OutlierMixin, LocalAnalysisMixin, Base
         self.data_layout = DataLayout.from_frame(self.data_df)
         self.obs_vector = self.data_layout.vector(self.data_df)
         self.obs_variance = self._observation_variance()
+        if reader.cov is not None:
+            self.cov_data = self._observation_covariance(reader.cov)
+        elif self.data_var_df.is_ensemble and self.ne > self.data_layout.nd:
+            # An error ensemble. The rank is of correlations, as the units of the data must not decide on it; a datum
+            # without spread has none.
+            with np.errstate(divide="ignore", invalid="ignore"):
+                correlation = np.nan_to_num(np.atleast_2d(np.corrcoef(self.obs_variance)))
+            if np.linalg.matrix_rank(correlation) == self.data_layout.nd:
+                self.cov_data = np.atleast_2d(np.cov(self.obs_variance))
 
         self.keys_da['datatype'] = reader.datatype
         self.keys_da['truedataindex'] = reader.truedataindex
@@ -280,9 +288,20 @@ class AssimilationEnsemble(ForecastMixin, OutlierMixin, LocalAnalysisMixin, Base
             raise ValueError(f"the data variance is NaN for observed cells {bad!r}")
         return variance
 
-    def perturb_observations(self, vecObs):
+    def _observation_covariance(self, cov):
+        """The full data covariance ``(nd, nd)`` of the config, scaled as the observations are."""
+        if not self.data_df.is_scaled:
+            return cov
+        span = self.data_df.scale_max - self.data_df.scale_min
+        span = span.loc[self.data_layout.row_datatypes()].to_numpy(dtype=float)
+        return cov / np.outer(span, span)
+
+    def perturb_observations(self, vecObs, by_members=True):
         '''
         Generate the perturbed observed data ensemble
+
+        Pass ``by_members=False`` for an analysis that knows the errors by ``cov_data`` alone and not by the members
+        returned here. The error ensemble of ``emp_cov`` must then have a covariance that can be inverted.
         '''
         if extract.is_enabled(self.keys_da.get('screendata', False)):
             # Screening inflates the variance of data the ensemble cannot reach,
@@ -298,16 +317,17 @@ class AssimilationEnsemble(ForecastMixin, OutlierMixin, LocalAnalysisMixin, Base
 
         # Generate ensemble of perturbed observed data
         if extract.is_enabled(self.keys_da.get('emp_cov', False)):
-            if hasattr(self, 'cov_data'):  # cd matrix has been imported
-                # enObs: samples from N(0,Cd)
-                enObs = cholesky(self.cov_data).T @ self.rng.randn(self.cov_data.shape[0], self.ne)
+            # The error ensemble (nd, ne), about the data: it may be given about zero, or as perturbed data
+            enObs = vecObs[:, None] + self.obs_variance - self.obs_variance.mean(axis=1, keepdims=True)
+            if np.ndim(getattr(self, 'cov_data', None)) == 2:
+                self.scale_data = np.linalg.cholesky(self.cov_data)
+            elif by_members:
+                self.cov_data = np.var(enObs, ddof=1, axis=1)
+                self.scale_data = np.sqrt(self.cov_data)
             else:
-                enObs = self.obs_variance   # (nd, ne): the empirical error ensemble
-
-            # Center the ensemble of perturbed observed data
-            # enObs = vecObs[:, np.newaxis] - enObs
-            self.cov_data = np.var(enObs, ddof=1, axis=1)
-            self.scale_data = np.sqrt(self.cov_data)
+                raise ValueError(f"'emp_cov' with this scheme and analysis needs errors whose covariance can be inverted: "
+                                 f"more members than data ({self.ne} and {len(enObs)} here), and no datum whose error "
+                                 f"follows from the others'. Give ['abs', variance] to take the errors as independent.")
 
         else:
             if not hasattr(self, 'cov_data'):  # if cd is not loaded
