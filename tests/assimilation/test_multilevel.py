@@ -15,6 +15,7 @@ state and reduces the misfit.
 import os
 
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
@@ -156,3 +157,30 @@ def test_multilevel_run_reduces_the_data_misfit(ml_scheme):
     assert result.data_misfit < result.prior_data_misfit, (
         f"misfit did not improve: {result.prior_data_misfit} -> {result.data_misfit}"
     )
+
+
+def test_every_level_is_updated_with_the_full_data_covariance():
+    """The multilevel ensemble used to put the variances in its place."""
+    report_points = _write_synthetic_case(ne=sum(ML_NE))
+    cov = 0.01 * 0.5 ** np.abs(np.subtract.outer(report_points, report_points))
+    np.savez("cov.npz", cov)
+    index = pd.Index(report_points, name="steps")
+    pd.DataFrame({"x1": [["cd", "cov.npz"]] * len(index)}, index=index).to_pickle("var.pkl")
+    cfg_da, cfg_sim, cfg_ens = read_config.read(_write_ml_config("ml", report_points))
+    scheme = esmda_hybrid(cfg_da, cfg_ens, VanDerPolOscillator(cfg_sim))
+    scheme.run_assimilation()
+
+    np.testing.assert_array_equal(scheme.cov_data, cov)
+    for factor in scheme.scale_data:
+        np.testing.assert_allclose(factor @ factor.T, scheme.alpha[-1] * cov)
+
+
+@pytest.mark.parametrize("flag", [True, "yes"])
+def test_an_empirical_data_covariance_is_refused(flag):
+    """The update would use its variances only, with state anomalies that are not divided by sqrt(ne - 1)."""
+    report_points = _write_synthetic_case(ne=sum(ML_NE))
+    index = pd.Index(report_points, name="steps")
+    pd.DataFrame({"x1": [["emp", np.arange(sum(ML_NE))]] * len(index)}, index=index).to_pickle("var.pkl")
+    cfg_da, cfg_sim, cfg_ens = read_config.read(_write_ml_config("ml", report_points))
+    with pytest.raises(NotImplementedError, match="emp_cov"):
+        esmda_hybrid({**cfg_da, "emp_cov": flag}, cfg_ens, VanDerPolOscillator(cfg_sim))

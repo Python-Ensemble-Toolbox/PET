@@ -905,6 +905,8 @@ def calc_scaling(enX, idX, prior_info):
 
     scaling = []
     for elem in idX.keys():
+        if any(isinstance(entry, str) for entry in prior_info[elem].get('variance', [''])):
+            raise ValueError(f"prior_{elem} needs a number as its `var` for this scheme.")
         # more than single value. This is for multiple layers. Assume all values are active
         if len(prior_info[elem]['variance']) > 1:
             ny = prior_info[elem]['ny']

@@ -35,7 +35,7 @@ dependencies = [
     "h5py",
     "tqdm",
     "PyWavelets",
-    "geostat @ git+https://github.com/Python-Ensemble-Toolbox/Geostatistics@3f9f0c876815db140fae3404d322892190cb6728",
+    "geostat @ git+https://github.com/Python-Ensemble-Toolbox/Geostatistics@7d7c7f97fc660e0ab836ca59b78ffaf5b52d7eb1",
     "graphite-maps>=0.0.11,<0.1",
     "pandas",
     "p_tqdm",

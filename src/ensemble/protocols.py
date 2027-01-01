@@ -48,7 +48,7 @@ class ForwardSimulator(Protocol):
         caller sets it; :class:`pipt.ensembles.DataMisfitWeights` gives the
         weights of the data misfit.
 
-    One more is called by a scheme, not by the ensemble; ``lowrankgn`` requires it:
+    One more is called by a scheme, not by the ensemble; ``lowrankgn`` and ``inla`` require it:
 
     ``run_vjp(state, weights)``
         Weighted sums of the data's sensitivities to ``state``, at one
@@ -64,6 +64,17 @@ class ForwardSimulator(Protocol):
         one forward (tangent) sweep each. ``directions`` is
         ``{variable: (k, n)}``. Returns a frame of the report points by data
         types, each cell the ``(k,)`` changes of that datum.
+
+    ``inla`` uses one more if the simulator has it:
+
+    ``run_moments(states, weights)``
+        For data that are linear in some of the state variables, whose
+        Gaussian priors the simulator knows, once the other variables are
+        given. ``states`` is a list with the values of those others only, and
+        ``weights`` is as in ``run_vjp``. Returns, in the same order, an
+        iterable with the mean ``(k,)`` and the covariance ``(k, k)`` of the
+        ``k`` weighted sums under those priors, or ``None`` for a state that
+        is not possible.
 
     The ensemble also *assigns* ``redund_sim`` (a backup simulator, or
     ``None``) onto the simulator when it is constructed. The analytical models

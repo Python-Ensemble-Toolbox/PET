@@ -50,6 +50,8 @@ class MultilevelEnsemble(Ensemble):
 
     def __init__(self, keys_da, keys_en, sim):
         super().__init__(keys_da, keys_en, sim)
+        if self.keys_da.get('emp_cov'):
+            raise NotImplementedError("the multilevel update does not support 'emp_cov'.")
 
         self.list_states = list(self.idX.keys())
 
@@ -69,7 +71,6 @@ class MultilevelEnsemble(Ensemble):
         self.assim_index = [self.keys_da['obsname'], self.keys_da['assimindex'][0]]
         self.list_datatypes = self.keys_da['datatype']
 
-        self.cov_data = self.obs_variance
         self.vecObs = self.obs_vector
 
     def _ext_scaling(self):

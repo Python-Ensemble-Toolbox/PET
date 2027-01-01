@@ -52,12 +52,12 @@ def problem():
     return G, R, d, m, C
 
 
-def build(sim=Linear, limits=None, **iteration):
+def build(sim=Linear, limits=None, unit=1.0, **iteration):
     G, R, d, m, _ = problem()
     index = pd.Index(range(ND), name="index")
     PETDataFrame(pd.DataFrame({"value": d}, index=index)).to_pickle("data.pkl")
     PETDataFrame(pd.DataFrame({"value": [["abs", r] for r in R]}, index=index)).to_pickle("var.pkl")
-    np.savez("mean.npz", x=m)
+    np.savez("mean.npz", x=m * unit)
 
     keys_da = {
         "scheme": "lowrankcg", "analysis": "laplace", "obsname": "index", "datatype": ["value"],
@@ -65,12 +65,12 @@ def build(sim=Linear, limits=None, **iteration):
         "data": "data.pkl", "datavar": "var.pkl", "nosave": True,
         "iteration": {"max_iter": 30, "energy": 1.0, "data_misfit_tol": 0.0, **iteration},
     }
-    prior = {"vario": "exp", "mean": "mean.npz", "var": 2.0, "range": 3.0, "aniso": 1.0, "angle": 0.0,
+    prior = {"vario": "exp", "mean": "mean.npz", "var": 2.0 * unit**2, "range": 3.0, "aniso": 1.0, "angle": 0.0,
              "grid": [NX, 1, 1]}
     if limits is not None:
         prior["limits"] = limits
     keys_en = {"ne": NE, "state": ["x"], "seed": 1, "disable_tqdm": True, "save_prior": False, "prior_x": prior}
-    return LowRankCG(keys_da, keys_en, sim(G))
+    return LowRankCG(keys_da, keys_en, sim(G / unit))
 
 
 def posterior():
@@ -218,6 +218,17 @@ def test_with_limits_it_finds_the_mode_among_the_feasible_states():
     np.testing.assert_allclose(scheme.centre, reference.x, atol=1e-6)
     samples = np.asarray(result.x)
     assert limits[0] <= samples.min() and samples.max() <= limits[1]
+
+
+def test_the_mode_does_not_depend_on_the_unit_of_the_state():
+    scheme = build(unit=1e10)
+    result = scheme.run_assimilation()
+    np.testing.assert_allclose(scheme.centre / 1e10, posterior()[0], atol=1e-6)
+    assert result.success and "limits" not in result.message
+
+
+def test_a_result_can_be_printed():
+    assert "Gradient norm" in repr(build().run_assimilation())
 
 
 def test_reorthogonalization_is_on_unless_switched_off_and_the_mode_is_the_same():

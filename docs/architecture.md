@@ -50,13 +50,13 @@ Registration is one line: `register_scheme(name, analysis, cls)` in
 iterative family shares `IterativeEnRML`, where LM-EnRML and GN-EnRML differ
 only in ten small hooks around their control parameter.
 
-`LowRankGN` (`lowrankgn`) is the one scheme that does not update an ensemble. It
+`LowRankGN` (`lowrankgn`) does not update an ensemble. It
 moves a single point to the posterior mode in physical coordinates. For the
-noise-scaled Jacobian rows A, it applies the prior covariance B to form
+noise-whitened Jacobian rows A, it applies the prior covariance B to form
 W = B Aᵀ and solves in data space using AW. A damping retry reuses A, W, AW
 and the covariance-weighted full gradient. No state-sized Hessian or assembled
 B is required. At the final centre it conditions fresh centred prior draws
-using I + AW (without damping) and independent observation noise. Only the
+using I + AW (without damping) and whitened observation noise. Only the
 prior and those posterior samples are forecast as an
 ensemble. The prior uses `ensemble.ne`; the scheme explicitly requests one
 member per trial and `posterior_samples` members for the final forecast. The data directions
@@ -77,13 +77,29 @@ after hIPPYlib's `ReducedSpaceNewtonCG`. It subclasses it and overrides only
 the final Laplace samples are inherited. An iteration takes the gradient (one
 `run_vjp` sum), then solves the Gauss–Newton system by conjugate gradients
 preconditioned with the prior covariance. A Hessian action is `run_jvp` on the
-direction, the result weighted by the inverse data variance and handed to
+direction, the result weighted by the inverse data covariance and handed to
 `run_vjp`, plus the prior precision; no row of the Jacobian is held. The CG
 tolerance follows the gradient (Eisenstat–Walker), and the step is halved
 until the Armijo condition holds. States held at a limit by the gradient are
 left out of the solve. Because a CG solve asks for many products at one state,
 the MiniRes wrapper keeps the simulation and the linearization of the last
 state it was asked about, which `run_vjp` and `run_jvp` share.
+
+`INLA` (`inla`) does not update an ensemble either, and is no iteration: its one
+`update_step` integrates. It has two parts, and neither knows the inside of the
+other. The outer part picks points of the hyperparameters, all listed `values` or
+draws from the prior and from a Student t about the posterior mode, and weights
+them. The inner part, `_moments`, gives for a point the mean and covariance of the
+data under the prior of the fields. Everything else follows from these two: the
+likelihood of the point, the marginals of the data, and the draws of the fields,
+which are prior draws moved onto the data. The moments come from the simulator
+(`run_moments`), or from a Levenberg-Marquardt fit whose linearisation stands in for
+the simulator. The fields are standard normal numbers behind the factors of
+`laplace_prior`, which `LowRankGN` uses too. `misc.structures.layout` knows which
+priors name which hyperparameters (`prior_links`) and fills in their numbers
+(`prior_given`), for the prior ensemble and for the scheme alike. A hyperparameter
+that a prior names stays in the state and is withheld from the simulator
+(`BaseEnsemble.prior_only`).
 
 ## Analyses
 
@@ -103,6 +119,9 @@ Everything the analyses see is a matrix in one fixed row order:
 - `DataLayout` (`misc.structures`): the order of the data vector, computed
   once from the observed frame -- label-major, then data type, empty cells
   skipped. The ensemble exposes `obs_vector` and `obs_variance` built from it.
+  `cov_data` is the full data covariance in the same order when the config gives
+  one or an error ensemble (`emp_cov`) from which it can be inverted, and the
+  variances otherwise.
 - `PredictedData`: the `(nd, ne)` forecast filled directly from each member's
   simulator output through the layout, scaled as the observations were, with
   compressed vintages reduced on the way in. `pred_data.matrix` is what the

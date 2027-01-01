@@ -116,7 +116,7 @@ class approx_update(AnalysisBase):
         # DISTANCE-BASED LOCALIZATION
         elif localization.name == 'distance_loc':
 
-            # Gain-factor matrix X shape: (nr, nd)
+            # Gain-factor matrix X shape: (ne, nd)
             if scheme.keys_da.get('emp_cov', False):
                 A = scx[:, None] * X_anom * np.sqrt(ne - 1)  # Back to physical units, undo 1/sqrt(ne-1); shape: (nx, ne)
                 X = (VrT.T @ eigvec) @ self.solve(d, eigvec.T @ (invSr * Ur.T))
@@ -124,9 +124,12 @@ class approx_update(AnalysisBase):
                 A = scx[:, None] * X_anom                   # shape: (nx, ne)
                 X = VrT.T @ (Sr[:, None] * self.solve(1 + scheme.lam + Sr**2, Ur.T))
 
+            # Column j of the mask is for datum j, but scaling with a full data
+            # covariance mixes the data, so taper the gain on the unscaled data.
+            X = self.solve(np.transpose(scy), X.T).T        # shape: (ne, nd)
             T_loc = localization()                          # shape: (nx, nd) -- sparse localisation mask
             K_loc = T_loc.multiply(A @ X)                   # shape: (nx, nd) -- elementwise sparse × dense
-            return AnalysisResult(step=K_loc @ D_anom)      # shape: (nx, ne)
+            return AnalysisResult(step=K_loc @ (enE - enY)) # shape: (nx, ne)
 
         # LOCAL ANALYSIS / PARALLEL UPDATE: not implemented after the
         # refactoring. Used to warn and return None, which left the scheme
