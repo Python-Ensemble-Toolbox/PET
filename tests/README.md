@@ -63,6 +63,23 @@ variance ratio, and the tolerances (0.2, and 0.85–1.2) leave a margin above th
 deviations are listed, with their reasons, in `DEVIATIONS` (strict xfails, so a fix shows up)
 and `EXCLUDED`.
 
+#### An evidence by sequential importance sampling (vs. closed forms)
+
+`test_sequential_importance.py`: `misc.sequential_importance` on six densities whose evidence is known: four
+variables that are each seen once, a variable that the likelihood allows at two places, a chain of five
+variables of which the steps are seen, a variable that is seen 7.5 standard deviations out in its prior, a
+lognormal one that is seen beyond its last cell, and two uniform ones whose sum is seen. Each has 40 seeds of
+2,000 points. The mean of the 40 evidences must be within 3.38 of its standard errors of the known one, and
+the log evidences must be off it with a standard deviation between 0.66 and 1.37 of the errors that the runs
+report. These limits are for the six together: a right method misses one of them one time in a hundred. A
+likelihood that rules out a half-plane is tested by itself, with limits of its own. The seeds are fixed, so the
+tests give the same answer every time.
+
+The rest has no tolerance for sampling: the prior over the density of a draw is 10 at most, a guide that is the
+same for every cell leaves draws of the prior with a ratio of one, however large it is, the shares of the cells
+of a normal prior are those of its distribution function 12 standard deviations out on both sides, and what
+cannot be summed is refused, such as a cell that has no share of its prior.
+
 #### Linear 1D field
 
 `simulator.simple_models.lin_1d`: the state is a 1D field, 150 cells in a row, with a spherical
